@@ -1,0 +1,21 @@
+#!/bin/sh
+# No secrets are published. The cache lives in RAM and is replaced atomically.
+umask 022
+while :; do
+    out=/tmp/cisco-console/pbx-status.new
+    if /usr/sbin/asterisk -rx 'core show uptime' >/dev/null 2>&1; then
+        printf 'PBX: running\n' > "$out"
+        for ext in 1001 1002; do
+            if /usr/sbin/asterisk -rx "pjsip show aor $ext" 2>/dev/null | grep -q 'Contact:.*sip:'; then
+                printf '%s: registered\n' "$ext" >> "$out"
+            else
+                printf '%s: not registered\n' "$ext" >> "$out"
+            fi
+        done
+    else
+        printf 'PBX: not responding\n1001: unknown\n1002: unknown\n' > "$out"
+    fi
+    date -u '+Updated: %Y-%m-%d %H:%M:%S UTC' >> "$out"
+    mv "$out" /tmp/cisco-console/pbx-status
+    sleep 15
+done

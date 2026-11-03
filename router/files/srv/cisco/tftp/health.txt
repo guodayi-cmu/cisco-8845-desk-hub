@@ -1,0 +1,2 @@
+Cisco 8845 provisioning service
+Phone-specific SEP profile is created after MAC and firmware are confirmed.

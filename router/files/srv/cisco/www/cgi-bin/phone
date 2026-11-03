@@ -1,0 +1,67 @@
+#!/bin/sh
+# Query strings are matched literally; no evaluation, arbitrary file read or commands.
+base=http://192.0.2.1:8089/cgi-bin/phone
+case "${QUERY_STRING:-}" in
+    ''|page=menu) page=menu ;;
+    page=status) page=status ;;
+    page=numbers) page=numbers ;;
+    page=features) page=features ;;
+    page=arrival) page=arrival ;;
+    *) printf 'Status: 404 Not Found\r\nContent-Type: text/plain\r\n\r\nUnknown page\n'; exit 0 ;;
+esac
+printf 'Content-Type: text/xml; charset=UTF-8\r\nCache-Control: no-store\r\n'
+[ "$page" = status ] && printf 'Refresh: 15; url=%s?page=status\r\n' "$base"
+printf '\r\n<?xml version="1.0" encoding="UTF-8"?>\n'
+
+escape_xml() {
+    sed 's/\&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g; s/"/\&quot;/g;'
+}
+softkeys() {
+    printf '<SoftKeyItem><Name>Home</Name><URL>%s?page=menu</URL><Position>3</Position></SoftKeyItem>\n' "$base"
+    printf '<SoftKeyItem><Name>Exit</Name><URL>Init:Services</URL><Position>4</Position></SoftKeyItem>\n'
+}
+menu_item() {
+    printf '<MenuItem><Name>%s</Name><URL>%s?page=%s</URL></MenuItem>\n' "$1" "$base" "$2"
+}
+if [ "$page" = menu ]; then
+    printf '<CiscoIPPhoneMenu><Title>Cisco 8845</Title><Prompt>OpenWrt Phone Console</Prompt>\n'
+    menu_item '1. Router and phone status' status
+    menu_item '2. Internal calls and tests' numbers
+    menu_item '3. Video / Bluetooth / AI' features
+    menu_item '4. First connection' arrival
+    printf '<SoftKeyItem><Name>Select</Name><URL>SoftKey:Select</URL><Position>1</Position></SoftKeyItem>\n'
+    softkeys
+    printf '</CiscoIPPhoneMenu>\n'
+    exit 0
+fi
+
+printf '<CiscoIPPhoneText><Title>Cisco 8845 - %s</Title><Prompt>OpenWrt Phone Console</Prompt><Text>' "$page"
+case "$page" in
+status)
+    {
+        printf 'OpenWrt services: online\n'
+        awk '{printf "Router uptime: %.1f hours\n", $1/3600}' /proc/uptime
+        awk '/MemAvailable:/{printf "Available RAM: %.0f MiB\n", $2/1024}' /proc/meminfo
+        df -k /overlay | awk 'NR==2 {printf "Free storage: %.1f MiB\n", $4/1024}'
+        if [ -r /tmp/cisco-console/pbx-status ]; then
+            cat /tmp/cisco-console/pbx-status
+        else
+            printf 'PBX: waiting for first status update\n'
+        fi
+        printf 'Mac AI: not connected\nEncryption: not configured\n'
+    } | escape_xml
+    ;;
+numbers)
+    printf '1001: Cisco 8845\n1002: Mac / mobile softphone\n600: echo test (speak and listen)\n601: tone test (5 seconds)\n\nLocal extensions only.\nAI, radio and external calls are not connected.\n'
+    ;;
+features)
+    printf 'Video: H.264 passthrough prepared; phone test pending.\nBluetooth: pair a mobile on the 8845 after arrival.\nAI voice and camera snapshots: Mac backend pending.\nTLS/SRTP padlock: phone certificate setup pending.\n'
+    ;;
+arrival)
+    printf '1. Supply power using an adapter or PoE injector. Use a PoE injector if the switch does not supply power.\n2. Connect the phone NETWORK port to OpenWrt LAN.\n3. Record MAC and Active Load.\n4. Enroll the phone profile.\n5. Register 1001, then dial 600 and 601.\n'
+    ;;
+esac
+printf '</Text>\n'
+printf '<SoftKeyItem><Name>Refresh</Name><URL>%s?page=%s</URL><Position>1</Position></SoftKeyItem>\n' "$base" "$page"
+softkeys
+printf '</CiscoIPPhoneText>\n'
