@@ -1,0 +1,43 @@
+#!/bin/sh
+# Direct SIP MESSAGE delivery through the local-only Asterisk Manager.
+# The caller always retains a copy in the native XML inbox.
+set -eu
+target=${1:-}
+body=${2:-}
+case "$target" in 1002|1003) ;; *) exit 2 ;; esac
+command -v nc >/dev/null 2>&1 || exit 3
+manager_config=${AMI_CONFIG:-/etc/asterisk/manager-user.conf}
+manager_host=${AMI_HOST:-127.0.0.1}
+manager_port=${AMI_PORT:-5038}
+settle=${AMI_SETTLE_SECONDS:-2}
+if [ -n "${AMI_CONFIG:-}" ]; then
+    secret=$(sed -n 's/^secret=//p' "$manager_config" | head -n 1)
+elif [ -r /srv/cisco/state/ami-secret ]; then
+    secret=$(head -n 1 /srv/cisco/state/ami-secret)
+else
+    secret=$(sed -n 's/^secret=//p' "$manager_config" | head -n 1)
+fi
+[ -n "$secret" ] || exit 4
+body=$(printf '%s' "$body" | tr '\r\n\000' '   ' | cut -c 1-2048)
+out=$(mktemp /tmp/cisco-msg-out.XXXXXX)
+trap 'rm -f "$out"' EXIT
+{
+    printf '%s\r\n' \
+        'Action: Login' \
+        'Username: cisco'
+    printf 'Secret: %s\r\n' "$secret"
+    printf '%s\r\n' \
+        'Events: off' \
+        '' \
+        'Action: MessageSend'
+    printf 'Destination: pjsip:%s\r\n' "$target"
+    printf 'To: sip:%s@192.0.2.1\r\n' "$target"
+    printf '%s\r\n' 'From: sip:1001@192.0.2.1'
+    printf 'Body: %s\r\n' "$body"
+    printf '\r\n'
+    sleep "$settle"
+} | nc "$manager_host" "$manager_port" > "$out"
+successes=$(grep -c '^Response: Success' "$out" 2>/dev/null || true)
+[ "${successes:-0}" -ge 2 ]
+grep -q '^Response: Error' "$out" 2>/dev/null && exit 5
+exit 0

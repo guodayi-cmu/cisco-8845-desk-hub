@@ -1,0 +1,84 @@
+#!/bin/sh
+# Append-only text records for the LAN console. Inputs are size-limited.
+set -eu
+root=/srv/cisco/state
+umask 027
+mkdir -p "$root/messages" "$root/reminders" "$root/commands" "$root/settings" "$root/status"
+
+safe_id() {
+    case "$1" in ''|*[!A-Za-z0-9-]*) exit 2 ;; esac
+}
+
+field() {
+    printf '%s: %s\n' "$1" "$(printf '%s' "$2" | tr '\r\n\000' '   ' | cut -c 1-1024)"
+}
+
+sync_mwi() {
+    mwi=${CISCO_MWI_BIN:-/usr/libexec/cisco-mwi}
+    [ -x "$mwi" ] || return 0
+    "$mwi" sync >/dev/null 2>&1 || true
+}
+
+case "$1" in
+    init)
+        touch "$root/messages/index" "$root/commands/index"
+        sync_mwi
+        ;;
+    message)
+        # message <id> <from> <to> <body>
+        safe_id "$2"
+        file="$root/messages/$2"
+        [ ! -e "$file" ] || exit 0
+        tmp="$file.new.$$"
+        {
+            field "From" "$3"
+            field "To" "$4"
+            field "Date" "$(date '+%Y-%m-%d %H:%M')"
+            field "Read" "no"
+            printf 'Text: '
+            printf '%s' "$5" | tr '\r\n\000' '   ' | cut -c 1-2048
+            printf '\n'
+        } > "$tmp"
+        chgrp nogroup "$tmp"
+        chmod 640 "$tmp"
+        mv "$tmp" "$file"
+        printf '%s\n' "$2" >> "$root/messages/index"
+        [ "$4" = 1001 ] && sync_mwi || true
+        ;;
+    read-message)
+        safe_id "$2"
+        [ -f "$root/messages/$2" ] || exit 0
+        sed -i 's/^Read: no$/Read: yes/' "$root/messages/$2"
+        sync_mwi
+        ;;
+    command)
+        # Only the allowlist below can produce an executable command request.
+        case "$2" in
+            play-sound|mute-mac|unmute-mac|open-calendar|open-linphone|screen-saver) ;;
+            *) exit 2 ;;
+        esac
+        id="$(date +%s)-$$"
+        tmp="$root/commands/$id.new"
+        {
+            field "Action" "$2"
+            field "Status" "pending"
+            field "Date" "$(date '+%Y-%m-%d %H:%M')"
+        } > "$tmp"
+        chgrp nogroup "$tmp"
+        chmod 640 "$tmp"
+        mv "$tmp" "$root/commands/$id"
+        printf '%s\n' "$id" >> "$root/commands/index"
+        printf '%s\n' "$id"
+        ;;
+    config)
+        key=$2
+        case "$key" in reminders_enabled|reminder_lead|reminder_dnd_start|reminder_dnd_end) ;; *) exit 2 ;; esac
+        value=$3
+        case "$value" in ''|*[!A-Za-z0-9:-]*) exit 2 ;; esac
+        printf '%s\n' "$value" > "$root/settings/$key.tmp.$$"
+        chgrp nogroup "$root/settings/$key.tmp.$$"
+        chmod 660 "$root/settings/$key.tmp.$$"
+        mv "$root/settings/$key.tmp.$$" "$root/settings/$key"
+        ;;
+    *) exit 2 ;;
+esac

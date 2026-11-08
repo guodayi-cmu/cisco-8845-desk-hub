@@ -1,0 +1,108 @@
+#!/bin/sh
+# Read-only JSON feed for the LAN-only Desk Hub dashboard.
+set -eu
+state=${CISCO_STATE_DIR:-/srv/cisco/state}
+runtime=${CISCO_STATUS_DIR:-/tmp/cisco-console}
+calendar=${CALENDAR_DIR:-/srv/cisco/calendar}
+umask 022
+
+field() { sed -n "s/^$2: //p" "$1" | head -n 1; }
+line_value() {
+    file=$1
+    fallback=${2:-}
+    if [ -r "$file" ]; then head -n 1 "$file"; else printf '%s' "$fallback"; fi
+}
+fresh() {
+    stamp=$(line_value "$1" 0)
+    case "$stamp" in ''|*[!0-9]*) return 1 ;; esac
+    now=$(date +%s)
+    age=$((now - stamp))
+    [ "$age" -ge -60 ] && [ "$age" -le "${2:-300}" ]
+}
+json_value() {
+    awk '
+        BEGIN { first = 1 }
+        {
+            gsub(/\\/, "\\\\")
+            gsub(/"/, "\\\"")
+            gsub(/\t/, " ")
+            gsub(/\r/, "")
+            if (!first) printf "\\n"
+            printf "%s", $0
+            first = 0
+        }
+    '
+}
+json_string() { printf '"%s"' "$(printf '%s' "$1" | json_value)"; }
+bool() { if "$@"; then printf true; else printf false; fi; }
+
+phone_line=$(sed -n 's/^1001: /1001: /p' "$runtime/pbx-status" 2>/dev/null | head -n 1 || true)
+[ -n "$phone_line" ] || phone_line='1001: status cache warming up'
+endpoint_value() {
+    sed -n "s/^$1: //p" "$runtime/pbx-status" 2>/dev/null | head -n 1
+}
+mac_fresh=false
+fresh "$state/status/mac_epoch" 120 && mac_fresh=true
+weather_fresh=false
+fresh "$state/status/weather_epoch" 1200 && weather_fresh=true
+calendar_fresh=false
+calendar_max_age=$(line_value "$calendar/max_age" 300)
+case "$calendar_max_age" in ''|*[!0-9]*) calendar_max_age=300 ;; esac
+fresh "$calendar/meta_epoch" "$calendar_max_age" && calendar_fresh=true
+
+printf 'Content-Type: application/json; charset=UTF-8\r\n'
+printf 'Cache-Control: no-store\r\n'
+printf '\r\n'
+printf '{"generated":%s,' "$(date +%s)"
+printf '"phone":{"summary":%s,"online":' "$(json_string "$phone_line")"
+case "$phone_line" in *'registered, reachable'*) printf true ;; *) printf false ;; esac
+printf '},"endpoints":{"1001":%s,"1002":%s,"1003":%s},"mac":{"fresh":%s,"summary":%s,"details":%s},' \
+    "$(json_string "$(endpoint_value 1001 || printf unknown)")" \
+    "$(json_string "$(endpoint_value 1002 || printf unknown)")" \
+    "$(json_string "$(endpoint_value 1003 || printf unknown)")" \
+    "$mac_fresh" \
+    "$(json_string "$(line_value "$state/status/mac-summary" 'Mac bridge offline')")" \
+    "$(json_string "$(cat "$state/status/mac.txt" 2>/dev/null || true)")"
+
+printf '"weather":{"fresh":%s,"updated":%s,"data":' "$weather_fresh" \
+    "$(line_value "$state/status/weather_epoch" 0)"
+if [ -r "$state/status/weather.json" ]; then cat "$state/status/weather.json"; else printf null; fi
+printf '},"calendar":{"fresh":%s,"status":%s,"updated":%s,"data":' "$calendar_fresh" \
+    "$(json_string "$(line_value "$calendar/status" 'unknown')")" \
+    "$(line_value "$calendar/meta_epoch" 0)"
+if [ -r "$calendar/snapshot.json" ]; then cat "$calendar/snapshot.json"; else printf null; fi
+printf '},'
+
+printf '"messages":['
+first=1
+count=0
+if [ -r "$state/messages/index" ]; then
+    for id in $(awk '{ line[NR]=$0 } END { for (i=NR; i>=1; i--) print line[i] }' "$state/messages/index"); do
+        case "$id" in ''|*[!A-Za-z0-9-]*) continue ;; esac
+        file="$state/messages/$id"
+        [ -f "$file" ] || continue
+        from=$(field "$file" From)
+        to=$(field "$file" To)
+        [ "$from" = 1001 ] || [ "$to" = 1001 ] || continue
+        [ "$first" = 1 ] || printf ','
+        first=0
+        printf '{"id":%s,"from":%s,"to":%s,"date":%s,"read":%s,"text":%s}' \
+            "$(json_string "$id")" "$(json_string "$from")" "$(json_string "$to")" \
+            "$(json_string "$(field "$file" Date)")" "$(json_string "$(field "$file" Read)")" \
+            "$(json_string "$(sed -n 's/^Text: //p' "$file" | head -n 1)")"
+        count=$((count + 1))
+        [ "$count" -lt 12 ] || break
+    done
+fi
+printf '],'
+
+printf '"mac_actions":%s,' "$(bool test -f "$state/settings/mac_actions_enabled")"
+printf '"reminders":{"enabled":%s,"lead":%s},' \
+    "$(json_string "$(line_value "$state/settings/reminders_enabled" 0)")" \
+    "$(line_value "$state/settings/reminder_lead" 5)"
+uptime=$(awk '{ printf "%.1f", $1 / 3600 }' /proc/uptime 2>/dev/null || printf 0)
+memory=$(awk '/MemAvailable:/ { printf "%.0f", $2 / 1024 }' /proc/meminfo 2>/dev/null || printf 0)
+storage=$(df -k /overlay 2>/dev/null | awk 'NR == 2 { printf "%.1f", $4 / 1024 }' || printf 0)
+printf '"system":{"uptime_hours":%s,"memory_available_mib":%s,"overlay_free_mib":%s}' \
+    "${uptime:-0}" "${memory:-0}" "${storage:-0}"
+printf '}\n'

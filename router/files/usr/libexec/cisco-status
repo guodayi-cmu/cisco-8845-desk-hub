@@ -1,21 +1,60 @@
 #!/bin/sh
 # No secrets are published. The cache lives in RAM and is replaced atomically.
 umask 022
+state=/srv/cisco/state
+mkdir -p "$state/status"
 while :; do
     out=/tmp/cisco-console/pbx-status.new
     if /usr/sbin/asterisk -rx 'core show uptime' >/dev/null 2>&1; then
         printf 'PBX: running\n' > "$out"
-        for ext in 1001 1002; do
-            if /usr/sbin/asterisk -rx "pjsip show aor $ext" 2>/dev/null | grep -q 'Contact:.*sip:'; then
-                printf '%s: registered\n' "$ext" >> "$out"
-            else
-                printf '%s: not registered\n' "$ext" >> "$out"
-            fi
+        for ext in 1001 1002 1003; do
+            contact=$(/usr/sbin/asterisk -rx "pjsip show aor $ext" 2>/dev/null | grep 'Contact:.*sip:' || true)
+            case "$contact" in
+                *Unavail*) printf '%s: registered, unreachable\n' "$ext" >> "$out" ;;
+                *Avail*) printf '%s: registered, reachable\n' "$ext" >> "$out" ;;
+                '') printf '%s: not registered\n' "$ext" >> "$out" ;;
+                *) printf '%s: registered, checking reachability\n' "$ext" >> "$out" ;;
+            esac
         done
     else
-        printf 'PBX: not responding\n1001: unknown\n1002: unknown\n' > "$out"
+        printf 'PBX: not responding\n1001: unknown\n1002: unknown\n1003: unknown\n' > "$out"
     fi
     date -u '+Updated: %Y-%m-%d %H:%M:%S UTC' >> "$out"
     mv "$out" /tmp/cisco-console/pbx-status
+
+    unread=0
+    for id in $(cat "$state/messages/index" 2>/dev/null || true); do
+        [ -f "$state/messages/$id" ] || continue
+        if [ "$(sed -n 's/^To: //p' "$state/messages/$id")" = 1001 ] && [ "$(sed -n 's/^Read: //p' "$state/messages/$id")" = no ]; then
+            unread=$((unread + 1))
+        fi
+    done
+    if [ "$unread" -eq 0 ]; then printf 'No unread messages\n'; else printf '%s unread message(s)\n' "$unread"; fi > "$state/status/inbox-summary.new"
+    mv "$state/status/inbox-summary.new" "$state/status/inbox-summary"
+
+    next='No upcoming event'
+    if [ -r /srv/cisco/calendar/snapshot.json ] && [ "$(cat /srv/cisco/calendar/status 2>/dev/null)" = ok ]; then
+        count=$(jsonfilter -i /srv/cisco/calendar/snapshot.json -e '@.events[*].start' 2>/dev/null | awk 'END {print NR}')
+        case "$count" in ''|*[!0-9]*) count=0 ;; esac
+        index=0
+        while [ "$index" -lt "$count" ]; do
+            candidate=$(jsonfilter -i /srv/cisco/calendar/snapshot.json -e "@.events[$index].start" 2>/dev/null || true)
+            title=$(jsonfilter -i /srv/cisco/calendar/snapshot.json -e "@.events[$index].title" 2>/dev/null || true)
+            case "$candidate" in
+                [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]*)
+                    timestamp=$(jsonfilter -i /srv/cisco/calendar/snapshot.json -e "@.events[$index].startEpoch" 2>/dev/null || true)
+                    case "$timestamp" in ''|*[!0-9]*) timestamp=$(date -u -D '%Y-%m-%dT%H:%M:%S' -d "$candidate" '+%s' 2>/dev/null || true) ;; esac
+                    if [ -n "$timestamp" ] && [ "$timestamp" -ge "$(date -u +%s)" ]; then
+                        next=$(TZ=@DISPLAY_TIMEZONE@ date -d "@$timestamp" '+%m/%d %H:%M' 2>/dev/null)
+                        next="$next $title"
+                        break
+                    fi
+                    ;;
+            esac
+            index=$((index + 1))
+        done
+    fi
+    printf '%s\n' "$next" | cut -c 1-120 > "$state/status/next-event.new"
+    mv "$state/status/next-event.new" "$state/status/next-event"
     sleep 15
 done

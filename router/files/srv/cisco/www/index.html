@@ -1,12 +1,1042 @@
 <!doctype html>
-<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Cisco 8845 Desk Hub</title>
-<style>body{font:18px/1.7 system-ui;max-width:740px;margin:60px auto;padding:0 24px;color:#162536;background:#f4f7fa}a{color:#086aaa}li{margin:.5em 0}small{color:#526578}</style>
-<h1>Cisco 8845 Desk Hub</h1>
-<p>A local SIP and XML service for the Cisco 8845.</p>
-<ul><li><a href="/cgi-bin/phone?page=menu">Phone XML menu</a></li>
-<li><a href="/cgi-bin/phone?page=status">Router and extension status</a></li>
-<li>1001: Cisco 8845. 1002: softphone.</li>
-<li>600: echo test. 601: five-second tone.</li></ul>
-<p>H.264 video is passed through when both endpoints support it.</p>
-<small>Power the phone with a compatible adapter or PoE.</small></html>
+<html lang="en-US">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#080b0b">
+  <title>Cisco 8845 Desk Hub</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #080b0b;
+      --surface: #0d1110;
+      --surface-2: #131816;
+      --ink: #f3f5ec;
+      --muted: #8d9892;
+      --line: rgb(243 245 236 / 14%);
+      --line-strong: rgb(243 245 236 / 30%);
+      --acid: #c8ff55;
+      --cyan: #7bdcf7;
+      --coral: #ff8c68;
+      --soft: rgb(255 255 255 / 5%);
+      --danger: #ff6c62;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; background: var(--bg); }
+    body {
+      margin: 0;
+      min-width: 320px;
+      min-height: 100vh;
+      overflow-x: clip;
+      color: var(--ink);
+      background:
+        radial-gradient(circle at 76% 8%, rgb(123 220 247 / 9%), transparent 24rem),
+        radial-gradient(circle at 14% 78%, rgb(200 255 85 / 6%), transparent 28rem),
+        var(--bg);
+      font: 15px/1.55 -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC",
+        "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    }
+    body::before {
+      content: "";
+      position: fixed;
+      inset: 0;
+      z-index: -1;
+      pointer-events: none;
+      opacity: .32;
+      background-image:
+        linear-gradient(rgb(255 255 255 / 2.4%) 1px, transparent 1px),
+        linear-gradient(90deg, rgb(255 255 255 / 2.4%) 1px, transparent 1px);
+      background-size: 54px 54px;
+      mask-image: linear-gradient(to bottom, black, transparent 85%);
+    }
+    button, input, textarea, select { font: inherit; }
+    button, a { -webkit-tap-highlight-color: transparent; }
+    a { color: inherit; }
+    button { color: inherit; }
+    a:focus-visible, button:focus-visible, input:focus-visible, textarea:focus-visible,
+    select:focus-visible {
+      outline: 2px solid var(--acid);
+      outline-offset: 3px;
+    }
+    .app {
+      width: min(1520px, calc(100% - 24px));
+      min-height: calc(100vh - 24px);
+      margin: 12px auto;
+      display: grid;
+      grid-template-columns: 264px minmax(0, 1fr);
+      overflow: clip;
+      border: 1px solid var(--line-strong);
+      background: rgb(8 11 11 / 88%);
+    }
+    .rail {
+      position: sticky;
+      top: 0;
+      display: flex;
+      height: 100vh;
+      min-height: 720px;
+      flex-direction: column;
+      padding: 28px 24px 24px;
+      border-right: 1px solid var(--line-strong);
+      background:
+        linear-gradient(180deg, rgb(255 255 255 / 3%), transparent 40%),
+        #0a0e0d;
+    }
+    .brand { display: flex; align-items: center; gap: 13px; }
+    .brand-glyph {
+      position: relative;
+      display: grid;
+      width: 46px;
+      height: 46px;
+      place-items: center;
+      overflow: hidden;
+      border: 1px solid var(--acid);
+      background: var(--acid);
+      color: #09100a;
+      font: 800 18px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+      letter-spacing: -.08em;
+    }
+    .brand-glyph::after {
+      content: "";
+      position: absolute;
+      width: 22px;
+      height: 76px;
+      right: -13px;
+      top: -15px;
+      border-left: 1px solid rgb(8 17 9 / 42%);
+      transform: rotate(24deg);
+    }
+    .brand-copy strong { display: block; font-size: 14px; letter-spacing: .08em; }
+    .brand-copy span { display: block; margin-top: 3px; color: var(--muted); font-size: 10px; letter-spacing: .18em; }
+    .rail-nav { display: grid; gap: 2px; margin-top: 54px; }
+    .rail-nav a {
+      display: grid;
+      grid-template-columns: 26px 1fr;
+      align-items: center;
+      min-height: 48px;
+      padding: 0 10px;
+      border-bottom: 1px solid var(--line);
+      color: var(--muted);
+      text-decoration: none;
+      transition: color .18s ease, background .18s ease;
+    }
+    .rail-nav a:first-child { border-top: 1px solid var(--line); }
+    .rail-nav a:hover { background: var(--soft); color: var(--ink); }
+    .rail-nav a.is-current { color: var(--acid); }
+    .rail-nav span { font: 650 10px/1 ui-monospace, monospace; letter-spacing: .08em; }
+    .rail-nav b { font-size: 14px; font-weight: 560; }
+    .rail-network {
+      display: grid;
+      gap: 14px;
+      margin-top: auto;
+      padding: 19px 0 21px;
+      border-top: 1px solid var(--line);
+      border-bottom: 1px solid var(--line);
+    }
+    .orbit {
+      position: relative;
+      width: 76px;
+      height: 76px;
+      border: 1px solid var(--line-strong);
+      border-radius: 50%;
+    }
+    .orbit::before, .orbit::after {
+      content: "";
+      position: absolute;
+      border-radius: 50%;
+    }
+    .orbit::before { inset: 12px; border: 1px dashed rgb(200 255 85 / 38%); }
+    .orbit::after {
+      inset: 28px;
+      background: var(--acid);
+      box-shadow: 0 0 0 6px rgb(200 255 85 / 8%), 0 0 28px rgb(200 255 85 / 26%);
+    }
+    .rail-network-label { color: var(--muted); font-size: 11px; letter-spacing: .06em; }
+    .rail-network strong { display: block; margin-top: 4px; font-size: 16px; }
+    .rail-device { padding-top: 21px; }
+    .rail-device small { display: block; color: var(--muted); font: 600 10px/1.3 ui-monospace, monospace; letter-spacing: .13em; }
+    .rail-device strong { display: block; margin-top: 7px; font-size: 20px; letter-spacing: -.03em; }
+    .rail-device code { display: inline-block; margin-top: 6px; color: var(--acid); font-size: 12px; }
+    .main { min-width: 0; padding: 27px clamp(22px, 3.5vw, 54px) 30px; }
+    .topbar { display: flex; align-items: center; justify-content: space-between; gap: 20px; min-height: 36px; }
+    .topbar-label { color: var(--muted); font: 650 10px/1 ui-monospace, monospace; letter-spacing: .15em; }
+    .live { display: inline-flex; align-items: center; gap: 9px; color: var(--muted); font-size: 12px; white-space: nowrap; }
+    .live-dot { width: 7px; height: 7px; border: 1px solid var(--muted); border-radius: 50%; background: transparent; }
+    .live.is-online .live-dot { border-color: var(--acid); background: var(--acid); box-shadow: 0 0 0 4px rgb(200 255 85 / 8%); }
+    .hero {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: 20px 55px;
+      align-items: end;
+      padding: clamp(42px, 7vw, 88px) 0 38px;
+    }
+    .hero-copy { min-width: 0; }
+    .hero-kicker { margin: 0 0 13px; color: var(--cyan); font-size: 12px; letter-spacing: .13em; }
+    h1 {
+      max-width: 800px;
+      margin: 0;
+      font-size: clamp(44px, 6.8vw, 98px);
+      font-weight: 560;
+      line-height: .91;
+      letter-spacing: -.07em;
+    }
+    h1 span { color: var(--acid); }
+    .hero-copy > p:last-child { max-width: 610px; margin: 23px 0 0; color: var(--muted); font-size: 15px; }
+    .clock { min-width: 235px; text-align: right; }
+    .clock-time {
+      display: block;
+      font: 380 clamp(42px, 5vw, 72px)/.92 ui-monospace, SFMono-Regular, Menlo, monospace;
+      letter-spacing: -.09em;
+    }
+    .clock-date { display: block; margin-top: 11px; color: var(--muted); font-size: 12px; }
+    .clock-zone { display: inline-block; margin-top: 12px; padding: 4px 8px; border: 1px solid var(--line); color: var(--acid); font: 600 9px/1.2 ui-monospace, monospace; letter-spacing: .12em; }
+    .hero-actions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 9px; }
+    .hero-actions a, .hero-actions button {
+      display: inline-flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 28px;
+      min-height: 42px;
+      padding: 0 14px;
+      border: 1px solid var(--line-strong);
+      background: transparent;
+      color: var(--ink);
+      text-decoration: none;
+      cursor: pointer;
+      font-size: 12px;
+      font-weight: 650;
+    }
+    .hero-actions a { border-color: var(--acid); background: var(--acid); color: #09100a; }
+    .hero-actions a:hover { background: #d5ff82; }
+    .hero-actions button:hover { border-color: var(--ink); background: var(--soft); }
+    .hero-actions button:disabled { cursor: wait; opacity: .5; }
+    .status-ribbon {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      border-top: 1px solid var(--line-strong);
+      border-bottom: 1px solid var(--line-strong);
+    }
+    .status-cell { min-width: 0; padding: 17px 18px; border-right: 1px solid var(--line); }
+    .status-cell:first-child { padding-left: 0; }
+    .status-cell:last-child { border-right: 0; padding-right: 0; }
+    .status-label { display: block; color: var(--muted); font-size: 10px; letter-spacing: .08em; }
+    .status-value { display: block; margin-top: 7px; overflow: hidden; font-size: 18px; font-weight: 620; text-overflow: ellipsis; white-space: nowrap; }
+    .status-detail { display: block; margin-top: 3px; overflow: hidden; color: var(--muted); font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
+    .focus-grid { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(300px, .72fr); border-bottom: 1px solid var(--line-strong); }
+    .agenda { min-width: 0; padding: 28px 34px 29px 0; border-right: 1px solid var(--line-strong); }
+    .aside-panel { min-width: 0; }
+    .section-head { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; margin-bottom: 18px; }
+    .section-head h2 { margin: 0; font-size: 19px; font-weight: 580; letter-spacing: -.02em; }
+    .section-kicker { color: var(--muted); font-size: 10px; letter-spacing: .08em; text-align: right; }
+    .next-event {
+      position: relative;
+      display: grid;
+      grid-template-columns: 220px minmax(0, 1fr);
+      gap: 22px;
+      min-height: 150px;
+      padding: 26px 0 25px;
+      overflow: hidden;
+      border-top: 1px solid var(--line);
+      border-bottom: 1px solid var(--line);
+    }
+    .next-event::after {
+      content: "";
+      position: absolute;
+      right: -40px;
+      bottom: -124px;
+      width: 240px;
+      height: 240px;
+      border: 1px solid rgb(200 255 85 / 23%);
+      border-radius: 50%;
+      box-shadow: 0 0 0 34px rgb(200 255 85 / 3%), 0 0 0 68px rgb(200 255 85 / 2%);
+      pointer-events: none;
+    }
+    .event-time {
+      position: relative;
+      z-index: 1;
+      align-self: start;
+      font: 430 clamp(44px, 5vw, 72px)/.9 ui-monospace, SFMono-Regular, Menlo, monospace;
+      letter-spacing: -.08em;
+    }
+    .event-time small { display: block; margin-top: 12px; color: var(--muted); font: 600 10px/1.2 -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; letter-spacing: 0; }
+    .event-title { position: relative; z-index: 1; margin: 7px 0 0; font-size: clamp(20px, 2.2vw, 31px); font-weight: 540; line-height: 1.18; letter-spacing: -.035em; }
+    .event-meta { position: relative; z-index: 1; margin: 12px 0 0; color: var(--muted); font-size: 12px; }
+    .timeline { margin-top: 10px; }
+    .event-row {
+      display: grid;
+      grid-template-columns: 76px minmax(0, 1fr) auto;
+      gap: 13px;
+      align-items: center;
+      min-height: 47px;
+      border-bottom: 1px solid var(--line);
+    }
+    .event-row:last-child { border-bottom: 0; }
+    .event-row time { color: var(--acid); font: 600 11px/1.2 ui-monospace, monospace; }
+    .event-row strong { overflow: hidden; font-size: 13px; font-weight: 560; text-overflow: ellipsis; white-space: nowrap; }
+    .event-row span { overflow: hidden; color: var(--muted); font-size: 10px; text-align: right; text-overflow: ellipsis; white-space: nowrap; }
+    .weather-panel {
+      position: relative;
+      min-height: 100%;
+      padding: 29px 28px;
+      overflow: hidden;
+      background: var(--acid);
+      color: #0a100a;
+    }
+    .weather-panel::after {
+      content: "°";
+      position: absolute;
+      right: -5px;
+      top: 120px;
+      color: rgb(8 16 8 / 7%);
+      font: 380 240px/1 ui-serif, Georgia, serif;
+      pointer-events: none;
+    }
+    .weather-panel .section-kicker { color: rgb(8 16 8 / 55%); }
+    .weather-now { position: relative; z-index: 1; display: grid; gap: 22px; }
+    .temperature { font: 430 clamp(76px, 8vw, 118px)/.8 -apple-system, BlinkMacSystemFont, sans-serif; letter-spacing: -.09em; }
+    .temperature sup { position: relative; top: -.54em; margin-left: 4px; font: 500 22px/1 ui-monospace, monospace; letter-spacing: 0; }
+    .condition { margin-top: 14px; font-size: 15px; font-weight: 620; }
+    .weather-facts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0; border-top: 1px solid rgb(8 16 8 / 25%); border-bottom: 1px solid rgb(8 16 8 / 25%); }
+    .fact { padding: 11px 10px; border-right: 1px solid rgb(8 16 8 / 25%); }
+    .fact:first-child { padding-left: 0; }
+    .fact:last-child { border-right: 0; padding-right: 0; }
+    .fact span { display: block; color: rgb(8 16 8 / 58%); font-size: 9px; }
+    .fact b { display: block; margin-top: 4px; font: 650 13px/1.2 ui-monospace, monospace; }
+    .forecast { position: relative; z-index: 1; display: grid; grid-template-columns: repeat(3, 1fr); gap: 7px; margin-top: 17px; }
+    .forecast-day { min-width: 0; padding: 9px 7px; border: 1px solid rgb(8 16 8 / 22%); text-align: center; }
+    .forecast-day b { display: block; font-size: 11px; }
+    .forecast-day span { display: block; margin-top: 3px; color: rgb(8 16 8 / 66%); font-size: 9px; }
+    .communication {
+      display: grid;
+      grid-template-columns: minmax(0, 1.45fr) minmax(310px, .75fr);
+      border-bottom: 1px solid var(--line-strong);
+    }
+    .message-workspace { min-width: 0; padding: 31px 34px 34px 0; border-right: 1px solid var(--line-strong); }
+    .comm-aside { min-width: 0; padding: 31px 0 34px 30px; }
+    .messages { min-height: 150px; }
+    .message-row { padding: 14px 0; border-top: 1px solid var(--line); }
+    .message-row:first-child { padding-top: 0; border-top: 0; }
+    .message-line { display: flex; align-items: baseline; justify-content: space-between; gap: 14px; }
+    .message-line strong { font-size: 12px; letter-spacing: .02em; }
+    .message-line time { color: var(--muted); font: 600 9px/1.2 ui-monospace, monospace; white-space: nowrap; }
+    .message-actions { display: inline-flex; align-items: center; gap: 9px; }
+    .message-read {
+      min-height: 23px;
+      padding: 0 7px;
+      border: 1px solid var(--line-strong);
+      background: transparent;
+      color: var(--acid);
+      cursor: pointer;
+      font-size: 9px;
+    }
+    .message-read:hover { border-color: var(--acid); }
+    .message-copy { margin: 5px 0 0; color: #c5ccc6; font-size: 13px; }
+    .message-row.unread .message-copy::before { content: ""; display: inline-block; width: 5px; height: 5px; margin: 0 8px 2px 0; border-radius: 50%; background: var(--coral); }
+    .compose { display: grid; grid-template-columns: 126px minmax(0, 1fr) auto; gap: 7px; margin-top: 17px; }
+    .compose input, .compose select {
+      width: 100%;
+      min-height: 42px;
+      padding: 0 11px;
+      border: 1px solid var(--line-strong);
+      border-radius: 0;
+      background: #101513;
+      color: var(--ink);
+      outline: 0;
+    }
+    .compose select { appearance: none; }
+    .compose input::placeholder { color: #65706a; }
+    .action-button {
+      min-height: 40px;
+      padding: 0 14px;
+      border: 1px solid var(--acid);
+      border-radius: 0;
+      background: var(--acid);
+      color: #09100a;
+      cursor: pointer;
+      font-size: 12px;
+      font-weight: 700;
+    }
+    .action-button:hover { background: #d7ff8e; }
+    .action-button:disabled { cursor: wait; opacity: .5; }
+    .dial-grid { border-top: 1px solid var(--line); }
+    .dial-card {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: 13px;
+      align-items: center;
+      min-height: 61px;
+      border-bottom: 1px solid var(--line);
+      text-decoration: none;
+      transition: padding .16s ease, background .16s ease;
+    }
+    .dial-card:hover { padding: 0 10px; background: var(--soft); }
+    .dial-card b { display: block; font-size: 12px; font-weight: 600; }
+    .dial-card span span { display: block; margin-top: 2px; color: var(--muted); font-size: 10px; }
+    .dial-card code { color: var(--acid); font: 700 17px/1 ui-monospace, monospace; }
+    .endpoint-list { margin-top: 25px; border-top: 1px solid var(--line); }
+    .endpoint-row { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; gap: 9px; align-items: center; min-height: 44px; border-bottom: 1px solid var(--line); }
+    .endpoint-row code { color: var(--muted); font-size: 10px; }
+    .endpoint-row b { overflow: hidden; font-size: 11px; font-weight: 550; text-overflow: ellipsis; white-space: nowrap; }
+    .endpoint-status { color: var(--muted); font-size: 9px; text-align: right; }
+    .endpoint-status.is-online { color: var(--acid); font-weight: 700; }
+    .controls-grid { display: grid; grid-template-columns: 1.08fr .92fr; border-bottom: 1px solid var(--line-strong); }
+    .control-panel { min-width: 0; padding: 31px 30px 33px 0; border-right: 1px solid var(--line-strong); }
+    .control-panel + .control-panel { padding-left: 30px; padding-right: 0; border-right: 0; }
+    .action-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
+    .action-grid button {
+      position: relative;
+      min-height: 53px;
+      padding: 9px 35px 9px 12px;
+      border: 1px solid var(--line);
+      background: transparent;
+      color: var(--ink);
+      cursor: pointer;
+      text-align: left;
+      font-size: 12px;
+      font-weight: 560;
+    }
+    .action-grid button::after { content: "↗"; position: absolute; right: 12px; top: 50%; color: var(--muted); transform: translateY(-50%); }
+    .action-grid button:hover { border-color: var(--acid); background: rgb(200 255 85 / 5%); }
+    .action-grid button:disabled { cursor: wait; opacity: .5; }
+    .toggle-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 20px; padding-bottom: 15px; border-bottom: 1px solid var(--line); }
+    .toggle-row p { max-width: 330px; margin: 0; color: var(--muted); font-size: 11px; }
+    .segmented { display: grid; grid-template-columns: repeat(3, 1fr); margin-top: 14px; border: 1px solid var(--line); }
+    .segmented button { min-height: 37px; border: 0; border-right: 1px solid var(--line); background: transparent; color: var(--muted); cursor: pointer; font-size: 10px; }
+    .segmented button:last-child { border-right: 0; }
+    .segmented button.is-active { background: var(--ink); color: var(--bg); }
+    .system {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: 28px;
+      align-items: end;
+      padding: 30px 0 4px;
+    }
+    .system-line { display: grid; grid-template-columns: repeat(3, minmax(90px, 1fr)); gap: 18px; min-width: 390px; }
+    .system-line div { padding-top: 10px; border-top: 1px solid var(--line-strong); }
+    .system-line span { display: block; color: var(--muted); font-size: 9px; }
+    .system-line b { display: block; margin-top: 4px; font: 600 15px/1.2 ui-monospace, monospace; }
+    .footer { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding-top: 24px; color: var(--muted); font-size: 10px; }
+    .footer a { color: var(--acid); text-underline-offset: 3px; }
+    .empty { margin: 0; padding: 18px 0; color: var(--muted); border-bottom: 1px solid var(--line); font-size: 12px; }
+    .toast {
+      position: fixed;
+      right: 20px;
+      bottom: 20px;
+      z-index: 20;
+      max-width: min(380px, calc(100% - 40px));
+      padding: 12px 15px;
+      border: 1px solid var(--acid);
+      background: #111713;
+      color: var(--ink);
+      box-shadow: 0 16px 50px rgb(0 0 0 / 45%);
+      opacity: 0;
+      transform: translateY(9px);
+      pointer-events: none;
+      transition: opacity .18s ease, transform .18s ease;
+      font-size: 12px;
+    }
+    .toast.is-visible { opacity: 1; transform: translateY(0); }
+    .skeleton {
+      color: transparent !important;
+      background: linear-gradient(90deg, rgb(255 255 255 / 5%), rgb(255 255 255 / 11%), rgb(255 255 255 / 5%));
+      background-size: 200% 100%;
+      animation: shimmer 1.3s infinite linear;
+    }
+    @keyframes shimmer { to { background-position: -200% 0; } }
+    @media (max-width: 1080px) {
+      .app { grid-template-columns: 218px minmax(0, 1fr); }
+      .rail { padding-inline: 18px; }
+      .hero { grid-template-columns: 1fr auto; gap: 18px 25px; }
+      .clock { min-width: 190px; }
+      .focus-grid { grid-template-columns: 1fr; }
+      .agenda { padding-right: 0; border-right: 0; border-bottom: 1px solid var(--line-strong); }
+      .weather-panel { min-height: 330px; }
+      .weather-now { grid-template-columns: minmax(180px, .65fr) minmax(0, 1fr); align-items: end; }
+      .communication { grid-template-columns: 1fr; }
+      .message-workspace { padding-right: 0; border-right: 0; border-bottom: 1px solid var(--line-strong); }
+      .comm-aside { padding-left: 0; }
+      .dial-grid { display: grid; grid-template-columns: 1fr 1fr; }
+      .dial-card:nth-child(odd) { padding-right: 16px; border-right: 1px solid var(--line); }
+      .dial-card:nth-child(even) { padding-left: 16px; }
+      .controls-grid { grid-template-columns: 1fr; }
+      .control-panel { padding-right: 0; border-right: 0; border-bottom: 1px solid var(--line-strong); }
+      .control-panel + .control-panel { padding-left: 0; border-bottom: 0; }
+    }
+    @media (max-width: 780px) {
+      .app { display: block; width: min(calc(100% - 16px), 720px); margin: 8px auto; overflow: visible; }
+      .rail { position: static; display: grid; height: auto; min-height: 0; grid-template-columns: 1fr auto; gap: 16px; padding: 16px; border-right: 0; border-bottom: 1px solid var(--line-strong); }
+      .brand { grid-column: 1; }
+      .rail-network, .rail-device { display: none; }
+      .rail-nav { grid-column: 1 / -1; display: flex; gap: 0; margin-top: 0; overflow-x: auto; border-top: 1px solid var(--line); border-bottom: 0; }
+      .rail-nav a { flex: 1 0 auto; grid-template-columns: auto auto; gap: 8px; min-width: 90px; min-height: 39px; border-bottom: 0; }
+      .rail-nav a:first-child { border-top: 0; }
+      .main { padding: 21px 19px 24px; }
+      .topbar { display: grid; grid-template-columns: 1fr; gap: 9px; align-items: start; }
+      .topbar-label { max-width: none; line-height: 1.4; }
+      .live { max-width: none; white-space: normal; text-align: left; }
+      .hero { grid-template-columns: 1fr; padding: 42px 0 30px; }
+      h1 { font-size: clamp(46px, 13vw, 72px); }
+      .clock { text-align: left; }
+      .clock-time { display: inline; font-size: 35px; letter-spacing: -.06em; }
+      .clock-date { display: inline; margin-left: 9px; }
+      .clock-zone { margin-top: 10px; }
+      .status-ribbon { grid-template-columns: 1fr 1fr; }
+      .status-cell, .status-cell:first-child, .status-cell:last-child { padding: 14px; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+      .status-cell:nth-child(even) { border-right: 0; }
+      .status-cell:nth-last-child(-n+2) { border-bottom: 0; }
+      .agenda { padding-block: 24px; }
+      .next-event { grid-template-columns: 112px minmax(0, 1fr); gap: 14px; min-height: 135px; }
+      .event-time { font-size: 40px; }
+      .event-row { grid-template-columns: 67px minmax(0, 1fr); }
+      .event-row span { display: none; }
+      .weather-panel { padding: 25px 20px; }
+      .weather-now { grid-template-columns: 1fr; }
+      .message-workspace, .comm-aside { padding-block: 25px; }
+      .compose { grid-template-columns: 1fr; }
+      .compose .action-button { min-height: 44px; }
+      .dial-grid { display: block; }
+      .dial-card:nth-child(odd), .dial-card:nth-child(even) { padding-inline: 0; border-right: 0; }
+      .control-panel { padding-block: 25px; }
+      .action-grid { grid-template-columns: 1fr 1fr; }
+      .system { grid-template-columns: 1fr; }
+      .system-line { min-width: 0; }
+      .footer { align-items: flex-start; flex-direction: column; gap: 8px; }
+    }
+    @media (max-width: 470px) {
+      .action-grid { grid-template-columns: 1fr; }
+      .system-line { grid-template-columns: 1fr; gap: 10px; }
+      .status-value { font-size: 16px; }
+      .hero-actions { display: grid; grid-template-columns: 1fr; }
+      .hero-actions a, .hero-actions button { width: 100%; }
+      .forecast { gap: 4px; }
+      .forecast-day { padding-inline: 3px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { scroll-behavior: auto !important; animation: none !important; transition: none !important; }
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <aside class="rail" aria-label="Main navigation">
+      <div class="brand">
+        <div class="brand-glyph">8845</div>
+        <div class="brand-copy">
+          <strong>DESK HUB</strong>
+
+        </div>
+      </div>
+
+      <nav class="rail-nav">
+        <a class="is-current" href="#today"><span>01</span><b>Today</b></a>
+        <a href="#messages"><span>02</span><b>Messages</b></a>
+        <a href="#control"><span>03</span><b>Controls</b></a>
+        <a href="#system"><span>04</span><b>System</b></a>
+      </nav>
+
+      <div class="rail-network">
+        <div class="orbit" aria-hidden="true"></div>
+        <div>
+          <span class="rail-network-label">Local network</span>
+          <strong>LAN only</strong>
+        </div>
+      </div>
+
+      <div class="rail-device">
+        <small>CISCO DESK PHONE</small>
+        <strong>8845 · 1001</strong>
+      </div>
+    </aside>
+
+    <main class="main">
+      <div class="topbar">
+        <span class="topbar-label">Local phone console</span>
+        <div class="live" id="liveStatus"><i class="live-dot"></i><span id="liveText">Connecting</span></div>
+      </div>
+
+      <section class="hero" aria-labelledby="page-title">
+        <div class="hero-copy">
+          <h1 id="page-title">Cisco 8845<br><span>Desk Hub</span></h1>
+        </div>
+        <div class="clock" aria-label="Clock">
+          <span class="clock-time" id="clockTime">--:--</span>
+          <span class="clock-date" id="clockDate">Loading time</span>
+          <span class="clock-zone">Display time</span>
+        </div>
+        <div class="hero-actions">
+          <a href="/cgi-bin/phone?page=menu">Open phone menu <span>↗</span></a>
+          <button id="refreshButton" type="button">Refresh <span>↻</span></button>
+        </div>
+      </section>
+
+      <section class="status-ribbon" aria-label="System summary">
+        <div class="status-cell">
+          <span class="status-label">Cisco 8845</span>
+          <strong class="status-value skeleton" id="phoneValue">Loading</strong>
+          <span class="status-detail" id="phoneDetail">Extension 1001</span>
+        </div>
+        <div class="status-cell">
+          <span class="status-label">Mac status</span>
+          <strong class="status-value skeleton" id="macValue">Loading</strong>
+          <span class="status-detail" id="macDetail">Optional Mac bridge</span>
+        </div>
+        <div class="status-cell">
+          <span class="status-label">Local weather</span>
+          <strong class="status-value skeleton" id="weatherValue">Loading</strong>
+          <span class="status-detail" id="weatherDetail">Open-Meteo</span>
+        </div>
+        <div class="status-cell">
+          <span class="status-label">Calendar reminders</span>
+          <strong class="status-value skeleton" id="reminderValue">Loading</strong>
+          <span class="status-detail" id="reminderDetail">Skips active calls</span>
+        </div>
+      </section>
+
+      <section class="focus-grid" id="today">
+        <article class="agenda">
+          <div class="section-head">
+            <h2>Today</h2>
+            <span class="section-kicker" id="calendarState">Loading calendar</span>
+          </div>
+          <div class="next-event" id="nextEvent">
+            <div class="event-time skeleton">--:--<small>Next</small></div>
+            <div>
+              <h3 class="event-title skeleton">Loading calendar</h3>
+              <p class="event-meta">Waiting for a calendar update</p>
+            </div>
+          </div>
+          <div class="timeline" id="todayEvents"></div>
+        </article>
+
+        <aside class="aside-panel weather-panel" aria-labelledby="weather-title">
+          <div class="section-head">
+            <h2 id="weather-title">Weather</h2>
+            <span class="section-kicker" id="weatherUpdated">Loading weather</span>
+          </div>
+          <div class="weather-now">
+            <div>
+              <div class="temperature"><span id="currentTemp">--</span><sup>°C</sup></div>
+              <div class="condition" id="currentCondition">Waiting for weather</div>
+            </div>
+            <div class="weather-facts">
+              <div class="fact"><span>Feels like</span><b id="feelsLike">--°</b></div>
+              <div class="fact"><span>Humidity</span><b id="humidity">--%</b></div>
+              <div class="fact"><span>Wind</span><b id="wind">-- km/h</b></div>
+            </div>
+          </div>
+          <div class="forecast" id="forecast"></div>
+        </aside>
+      </section>
+
+      <section class="communication" id="messages">
+        <article class="message-workspace">
+          <div class="section-head">
+            <h2>LAN messages</h2>
+            <span class="section-kicker" id="messageState">Loading</span>
+          </div>
+          <div class="messages" id="messageList"></div>
+          <form class="compose" id="messageForm">
+            <select name="recipient" aria-label="Message recipient">
+              <option value="1002">Mac · 1002</option>
+              <option value="1003">iPhone · 1003</option>
+            </select>
+            <input name="text" maxlength="2048" autocomplete="off" placeholder="Write a LAN message" aria-label="Message text">
+            <button class="action-button" type="submit">Send</button>
+          </form>
+        </article>
+
+        <aside class="comm-aside">
+          <div class="section-head">
+            <h2>Speed dial</h2>
+            <span class="section-kicker">LAN only</span>
+          </div>
+          <div class="dial-grid">
+            <a class="dial-card" href="sip:1002@192.0.2.1"><span><b>Mac Linphone</b><span>Desktop softphone</span></span><code>1002</code></a>
+            <a class="dial-card" href="sip:1003@192.0.2.1"><span><b>iPhone Linphone</b><span>Mobile softphone</span></span><code>1003</code></a>
+            <a class="dial-card" href="sip:600@192.0.2.1"><span><b>Echo test</b><span>Check two-way audio</span></span><code>600</code></a>
+            <a class="dial-card" href="sip:601@192.0.2.1"><span><b>Tone test</b><span>Plays for five seconds</span></span><code>601</code></a>
+          </div>
+          <div class="endpoint-list" id="endpointList" aria-label="Extension status"></div>
+        </aside>
+      </section>
+
+      <section class="controls-grid" id="control">
+        <article class="control-panel">
+          <div class="section-head">
+            <h2>Mac controls</h2>
+            <span class="section-kicker">Optional Mac bridge</span>
+          </div>
+          <div class="action-grid" id="macActions">
+            <button type="button" data-action="mac-play-sound">Play sound</button>
+            <button type="button" data-action="mac-mute-mac">Mute</button>
+            <button type="button" data-action="mac-unmute-mac">Unmute</button>
+            <button type="button" data-action="mac-open-calendar">Open Calendar</button>
+            <button type="button" data-action="mac-open-linphone">Open Linphone</button>
+            <button type="button" data-action="mac-screen-saver">Start screensaver</button>
+          </div>
+        </article>
+
+        <article class="control-panel">
+          <div class="section-head">
+            <h2>Calendar reminders</h2>
+            <span class="section-kicker">Skips active calls</span>
+          </div>
+          <div class="toggle-row">
+            <p id="reminderCopy">Reminders are off. The phone rings only when idle.</p>
+            <button class="action-button" id="reminderToggle" type="button">Loading</button>
+          </div>
+          <div class="segmented" id="reminderLead" aria-label="Reminder lead time">
+            <button type="button" data-lead="5">5 minutes</button>
+            <button type="button" data-lead="10">10 minutes</button>
+            <button type="button" data-lead="15">15 minutes</button>
+          </div>
+        </article>
+      </section>
+
+      <section class="system" id="system">
+        <div>
+          <div class="section-head">
+            <h2>Router status</h2>
+            <span class="section-kicker">OpenWrt and Asterisk</span>
+          </div>
+          <div class="footer">
+            <span id="lastUpdated">Waiting for status</span>
+            <span><a href="/cgi-bin/phone?page=status">Phone status</a></span>
+          </div>
+        </div>
+        <div class="system-line">
+          <div><span>Uptime</span><b id="uptime">--</b></div>
+          <div><span>Free RAM</span><b id="memory">--</b></div>
+          <div><span>Free storage</span><b id="storage">--</b></div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <noscript>Enable JavaScript to view the live dashboard.</noscript>
+
+  <script>
+    const weatherNames = {
+      0: "Clear", 1: "Mostly clear", 2: "Partly cloudy", 3: "Overcast",
+      45: "Fog", 48: "Freezing fog", 51: "Light drizzle", 53: "Drizzle", 55: "Heavy drizzle",
+      61: "Light rain", 63: "Rain", 65: "Heavy rain", 80: "Showers", 81: "Moderate showers", 82: "Heavy showers",
+      95: "Thunderstorm", 96: "Thunderstorm with hail", 99: "Heavy thunderstorm with hail"
+    };
+    const $ = (id) => document.getElementById(id);
+    let state = null;
+    let reminderEnabled = false;
+
+    function escapeHtml(value) {
+      return String(value ?? "").replace(/[&<>"']/g, (char) => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+      })[char]);
+    }
+
+    function parseDate(value) {
+      const date = new Date(value);
+      return Number.isNaN(date.getTime()) ? null : date;
+    }
+
+    function localParts(date) {
+      return new Intl.DateTimeFormat("en-US", {
+        timeZone: "@DISPLAY_TIMEZONE@", month: "2-digit", day: "2-digit",
+        hour: "2-digit", minute: "2-digit", hour12: false
+      }).formatToParts(date).reduce((result, part) => {
+        result[part.type] = part.value;
+        return result;
+      }, {});
+    }
+
+    function timeLabel(value) {
+      const date = parseDate(value);
+      if (!date) return "--:--";
+      const parts = localParts(date);
+      return `${parts.hour}:${parts.minute}`;
+    }
+
+    function dateKey(date) {
+      return new Intl.DateTimeFormat("en-CA", {
+        timeZone: "@DISPLAY_TIMEZONE@", year: "numeric", month: "2-digit", day: "2-digit"
+      }).format(date);
+    }
+
+    function durationLabel(minutes) {
+      if (minutes >= 60) {
+        const hours = minutes / 60;
+        return `${hours.toFixed(hours % 1 ? 1 : 0)} h`;
+      }
+      return `${Math.max(0, Math.round(minutes))} min`;
+    }
+
+    function toast(message) {
+      const node = $("toast");
+      node.textContent = message;
+      node.classList.add("is-visible");
+      clearTimeout(toast.timer);
+      toast.timer = setTimeout(() => node.classList.remove("is-visible"), 3600);
+    }
+
+    function updateClock() {
+      const now = new Date();
+      $("clockTime").textContent = new Intl.DateTimeFormat("en-US", {
+        timeZone: "@DISPLAY_TIMEZONE@", hour: "2-digit", minute: "2-digit", hour12: false
+      }).format(now);
+      $("clockDate").textContent = new Intl.DateTimeFormat("en-US", {
+        timeZone: "@DISPLAY_TIMEZONE@", month: "long", day: "numeric", weekday: "long"
+      }).format(now);
+    }
+
+    function translateCalendarStatus(status) {
+      const names = {
+        ok: "Calendar updated",
+        permissionRequired: "Calendar permission required",
+        notDetermined: "Waiting for calendar permission"
+      };
+      return names[status] || String(status || "Unknown");
+    }
+
+    function renderStatus(data) {
+      const phoneOnline = data.phone.online;
+      $("macActions").closest("article").hidden = !data.mac_actions;
+      $("liveStatus").classList.toggle("is-online", phoneOnline);
+      $("liveText").textContent = phoneOnline ? "8845 online" : "Waiting for 8845";
+      $("phoneValue").classList.remove("skeleton");
+      $("phoneValue").textContent = phoneOnline ? "Online" : "Offline";
+      $("phoneDetail").textContent = phoneOnline ? "Registered and reachable | 1001" : data.phone.summary.replace(/^1001:\s*/, "");
+
+      $("macValue").classList.remove("skeleton");
+      $("macValue").textContent = data.mac.fresh ? "Online" : "Stale";
+      $("macDetail").textContent = data.mac.fresh ? "Publishing desktop status" : "Mac status unavailable";
+
+      $("weatherValue").classList.remove("skeleton");
+      const current = data.weather.data?.current;
+      $("weatherValue").textContent = current ? `${Math.round(current.temperature_2m)}° · ${weatherNames[current.weather_code] || "Weather"}` : "Waiting for data";
+      $("weatherDetail").textContent = data.weather.fresh ? "Weather is current" : "Weather needs an update";
+
+      $("reminderValue").classList.remove("skeleton");
+      reminderEnabled = String(data.reminders.enabled) === "1";
+      $("reminderValue").textContent = reminderEnabled ? "On" : "Off";
+      $("reminderDetail").textContent = `${data.reminders.lead} min before | Skips active calls`;
+      renderReminderControls(data.reminders);
+      renderEndpoints(data.endpoints || {});
+
+      $("uptime").textContent = `${Number(data.system.uptime_hours).toFixed(1)} h`;
+      $("memory").textContent = `${Math.round(data.system.memory_available_mib)} MiB`;
+      $("storage").textContent = `${Number(data.system.overlay_free_mib).toFixed(1)} MiB`;
+      $("lastUpdated").textContent = `Updated ${new Date().toLocaleTimeString("en-US", { hour12: false })}`;
+    }
+
+    function renderEndpoints(endpoints) {
+      const labels = {
+        "1001": "Cisco 8845",
+        "1002": "Mac Linphone",
+        "1003": "iPhone Linphone"
+      };
+      $("endpointList").innerHTML = Object.entries(labels).map(([extension, label]) => {
+        const status = endpoints[extension] || "unknown";
+        const online = status.includes("registered, reachable");
+        const display = online
+          ? "Online"
+          : status.replace("not registered", "Not registered").replace("registered, unreachable", "Registered, unreachable").replace("unknown", "Unknown");
+        return `<div class="endpoint-row">
+          <code>${extension}</code><b>${label}</b>
+          <span class="endpoint-status ${online ? "is-online" : ""}">${escapeHtml(display)}</span>
+        </div>`;
+      }).join("");
+    }
+
+    function renderWeather(weather) {
+      const current = weather.data?.current;
+      if (!current) {
+        $("currentTemp").textContent = "--";
+        $("currentCondition").textContent = "Weather unavailable";
+        $("forecast").innerHTML = '<p class="empty">Set a location to enable weather updates.</p>';
+        $("weatherUpdated").textContent = "No observation";
+        return;
+      }
+      $("currentTemp").textContent = Math.round(current.temperature_2m);
+      $("currentCondition").textContent = weatherNames[current.weather_code] || "Current conditions";
+      $("feelsLike").textContent = `${Math.round(current.apparent_temperature)}°`;
+      $("humidity").textContent = `${Math.round(current.relative_humidity_2m)}%`;
+      $("wind").textContent = `${Math.round(current.wind_speed_10m)} km/h`;
+      $("weatherUpdated").textContent = weather.fresh ? "Recent observation" : "Cached observation";
+      const daily = weather.data?.daily || {};
+      const labels = ["Today", "Tomorrow", "Day after tomorrow"];
+      $("forecast").innerHTML = (daily.time || []).slice(0, 3).map((day, index) => {
+        const high = Math.round(daily.temperature_2m_max?.[index]);
+        const low = Math.round(daily.temperature_2m_min?.[index]);
+        const rain = Math.round(daily.precipitation_probability_max?.[index] ?? 0);
+        return `<div class="forecast-day"><b>${labels[index] || escapeHtml(day.slice(5))}</b><span>${low}° / ${high}°</span><span>Rain ${rain}%</span></div>`;
+      }).join("");
+    }
+
+    function renderCalendar(calendar) {
+      const snapshot = calendar.data || {};
+      const events = (snapshot.events || []).map((event) => ({ ...event, startDate: parseDate(event.start), endDate: parseDate(event.end) }));
+      const now = new Date();
+      const upcoming = events.filter((event) => event.endDate && event.endDate >= now)
+        .sort((a, b) => a.startDate - b.startDate);
+      const today = dateKey(now);
+      const todayEvents = events.filter((event) => event.startDate && dateKey(event.startDate) === today)
+        .sort((a, b) => a.startDate - b.startDate);
+      $("calendarState").textContent = calendar.fresh ? translateCalendarStatus(snapshot.status) : "Calendar cache is stale";
+      const next = upcoming[0];
+      if (!next) {
+        $("nextEvent").innerHTML = '<div class="event-time">—</div><div><h3 class="event-title">No upcoming events</h3><p class="event-meta">Check the feed for your current schedule</p></div>';
+      } else {
+        const duration = (next.endDate - next.startDate) / 60000;
+        $("nextEvent").innerHTML = `
+          <div class="event-time">${next.allDay ? "All day" : timeLabel(next.start)}<small>${duration > 0 ? durationLabel(duration) : "Next"}</small></div>
+          <div>
+            <h3 class="event-title">${escapeHtml(next.title)}</h3>
+            <p class="event-meta">${escapeHtml(next.location || next.calendar || "Calendar")}</p>
+          </div>`;
+      }
+      $("todayEvents").innerHTML = todayEvents.length
+        ? todayEvents.slice(0, 5).map((event) => `
+          <div class="event-row">
+            <time>${event.allDay ? "All day" : timeLabel(event.start)}</time>
+            <strong title="${escapeHtml(event.title)}">${escapeHtml(event.title)}</strong>
+            <span>${escapeHtml(event.location || "")}</span>
+          </div>`).join("")
+        : '<p class="empty">No events today.</p>';
+    }
+
+    function renderMessages(messages) {
+      const unread = messages.filter((message) => message.to === "1001" && message.read !== "yes").length;
+      $("messageState").textContent = unread ? `${unread} unread` : "All read";
+      $("messageList").innerHTML = messages.length
+        ? messages.slice(0, 6).map((message) => {
+          const inbound = message.to === "1001";
+          const who = inbound ? `From ${escapeHtml(message.from)}` : `To ${escapeHtml(message.to)}`;
+          const unread = inbound && message.read !== "yes";
+          const readControl = unread
+            ? `<button class="message-read" type="button" data-message-id="${escapeHtml(message.id)}">Mark read</button>`
+            : "";
+          return `<article class="message-row ${unread ? "unread" : ""}">
+            <div class="message-line">
+              <strong>${who}</strong>
+              <span class="message-actions"><time>${escapeHtml(message.date)}</time>${readControl}</span>
+            </div>
+            <p class="message-copy">${escapeHtml(message.text)}</p>
+          </article>`;
+        }).join("")
+        : '<p class="empty">No messages yet.</p>';
+    }
+
+    function renderReminderControls(reminders) {
+      $("reminderToggle").textContent = reminderEnabled ? "Disable reminders" : "Enable reminders";
+      $("reminderCopy").textContent = reminderEnabled
+        ? `Rings ${reminders.lead} minutes before an event, outside calls and quiet hours.`
+        : "Reminders are off. The phone rings only when idle.";
+      document.querySelectorAll("#reminderLead button").forEach((button) => {
+        button.classList.toggle("is-active", String(button.dataset.lead) === String(reminders.lead));
+      });
+    }
+
+    async function load() {
+      $("refreshButton").disabled = true;
+      try {
+        const response = await fetch(`/cgi-bin/hub-api?t=${Date.now()}`, { cache: "no-store" });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        state = await response.json();
+        renderStatus(state);
+        renderCalendar(state.calendar);
+        renderWeather(state.weather);
+        renderMessages(state.messages || []);
+      } catch (error) {
+        $("liveText").textContent = "Router status unavailable";
+        $("liveStatus").classList.remove("is-online");
+        toast("Check your connection to the phone network.");
+      } finally {
+        $("refreshButton").disabled = false;
+      }
+    }
+
+    async function act(action, extra = {}) {
+      const body = new URLSearchParams({ action, ...extra });
+      const response = await fetch("/cgi-bin/hub-action", {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded", "X-Requested-With": "CiscoDeskHub" },
+        body
+      });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || "Action failed");
+      toast(result.message);
+      await load();
+    }
+
+    document.querySelectorAll(".rail-nav a").forEach((link) => {
+      link.addEventListener("click", () => {
+        document.querySelectorAll(".rail-nav a").forEach((item) => item.classList.remove("is-current"));
+        link.classList.add("is-current");
+      });
+    });
+
+    document.querySelectorAll("#macActions button").forEach((button) => {
+      button.addEventListener("click", async () => {
+        button.disabled = true;
+        try { await act(button.dataset.action); }
+        catch (error) { toast(`Action failed: ${error.message}`); }
+        finally { button.disabled = false; }
+      });
+    });
+
+    $("reminderToggle").addEventListener("click", async () => {
+      try { await act(reminderEnabled ? "reminders-disable" : "reminders-enable"); }
+      catch (error) { toast(`Reminder update failed: ${error.message}`); }
+    });
+
+    document.querySelectorAll("#reminderLead button").forEach((button) => {
+      button.addEventListener("click", async () => {
+        try { await act(`reminders-lead-${button.dataset.lead}`); }
+        catch (error) { toast(`Reminder update failed: ${error.message}`); }
+      });
+    });
+
+    $("messageForm").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const form = new FormData(event.currentTarget);
+      const text = String(form.get("text") || "").trim();
+      if (!text) return toast("Enter a message first.");
+      const button = event.currentTarget.querySelector("button");
+      button.disabled = true;
+      try {
+        const body = new URLSearchParams({ action: "message-send", recipient: form.get("recipient"), text });
+        const response = await fetch("/cgi-bin/hub-action", {
+          method: "POST",
+          headers: { "Content-Type": "application/x-www-form-urlencoded", "X-Requested-With": "CiscoDeskHub" },
+          body
+        });
+        const result = await response.json();
+        if (!response.ok || !result.ok) throw new Error(result.error || "Send failed");
+        event.currentTarget.querySelector("input").value = "";
+        toast(result.message);
+        await load();
+      } catch (error) {
+        toast(`Message could not be sent: ${error.message}`);
+      } finally {
+        button.disabled = false;
+      }
+    });
+
+    $("messageList").addEventListener("click", async (event) => {
+      const button = event.target.closest("[data-message-id]");
+      if (!button) return;
+      button.disabled = true;
+      try {
+        await act("message-read", { id: button.dataset.messageId });
+      } catch (error) {
+        toast(`Message status update failed: ${error.message}`);
+        button.disabled = false;
+      }
+    });
+
+    $("refreshButton").addEventListener("click", load);
+    updateClock();
+    setInterval(updateClock, 1000);
+    load();
+    setInterval(load, 30000);
+  </script>
+</body>
+</html>

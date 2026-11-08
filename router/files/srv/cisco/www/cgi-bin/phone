@@ -1,67 +1,477 @@
 #!/bin/sh
-# Query strings are matched literally; no evaluation, arbitrary file read or commands.
-base=http://192.0.2.1:8089/cgi-bin/phone
-case "${QUERY_STRING:-}" in
-    ''|page=menu) page=menu ;;
-    page=status) page=status ;;
-    page=numbers) page=numbers ;;
-    page=features) page=features ;;
-    page=arrival) page=arrival ;;
+# Native Cisco XML desk hub. Actions and storage use fixed interfaces only.
+set -efu
+site=http://192.0.2.1:8089
+base=$site/cgi-bin/phone
+data=${CISCO_STATE_DIR:-/srv/cisco/state}
+store=${CISCO_STORE:-/usr/libexec/cisco-store}
+calendar_dir=${CALENDAR_DIR:-/srv/cisco/calendar}
+status_dir=${CISCO_STATUS_DIR:-/tmp/cisco-console}
+mkdir -p "$data/status"
+umask 077
+
+xml_escape() { sed 's/\&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g; s/"/\&quot;/g;'; }
+# Keep labels within the requested byte limit without splitting UTF-8.
+# Escape after clipping so XML entities cannot be cut in half.
+bounded_escape() {
+    printf '%s\n' "$1" | LC_ALL=C awk -v limit="${2:-31}" '
+        BEGIN {
+            trail = "[\200-\277]"
+            char = "^([ -~]|[\302-\337]" trail "|[\340-\357]" trail trail "|[\360-\364]" trail trail trail ")"
+        }
+        {
+            while (match($0, char) && length(out) + RLENGTH <= limit) {
+                out = out substr($0, 1, RLENGTH)
+                $0 = substr($0, RLENGTH + 1)
+            }
+            printf "%s", out
+            exit
+        }' | xml_escape
+}
+decode() { printf '%b' "$(printf '%s' "${1//+/ }" | sed 's/%/\\x/g')"; }
+query_value() {
+    key=$1
+    old_ifs=$IFS
+    IFS='&'
+    for part in $QUERY_STRING; do
+        case "$part" in "$key="*) decode "${part#*=}"; IFS=$old_ifs; return 0 ;; esac
+    done
+    IFS=$old_ifs
+    return 1
+}
+value() {
+    file=$1
+    fallback=${2:-}
+    if [ -r "$file" ]; then head -n 1 "$file"; else printf '%s' "$fallback"; fi
+}
+field() { sed -n "s/^$2: //p" "$1" | head -n 1; }
+json_string() { jsonfilter -i "$1" -e "$2" 2>/dev/null || printf '%s' "${3:-}"; }
+fresh() {
+    stamp=$(value "$1" 0)
+    case "$stamp" in ''|*[!0-9]*) return 1 ;; esac
+    now=$(date +%s)
+    age=$((now - stamp))
+    [ "$age" -ge -60 ] && [ "$age" -le "${2:-300}" ]
+}
+calendar_source=$(value "$calendar_dir/source" mac)
+calendar_max_age=${CALENDAR_MAX_AGE_SECONDS:-$(value "$calendar_dir/max_age" 300)}
+case "$calendar_max_age" in ''|*[!0-9]*) calendar_max_age=300 ;; esac
+calendar_health=$(value "${CALENDAR_FEED_DIR:-/srv/cisco/calendar-feed}/health_status" ok)
+
+inbox_summary() {
+    cached=$(value "$data/status/inbox-summary" '')
+    case "$cached" in
+        *' unread message(s)')
+            unread=${cached%% *}
+            case "$unread" in ''|0|*[!0-9]*) ;; *) printf '%s unread messages' "$unread"; return ;; esac
+            ;;
+    esac
+    printf 'No unread messages'
+}
+
+header() {
+    printf 'Content-Type: text/xml; charset=UTF-8\r\nCache-Control: no-store\r\n'
+    case "${1:-}" in
+        15|60) printf 'Refresh: %s; url=%s?page=%s\r\n' "$1" "$base" "$2" ;;
+    esac
+    printf '\r\n<?xml version="1.0" encoding="UTF-8"?>\n'
+}
+header_document_passthrough() {
+    printf 'Content-Type: text/xml; charset=UTF-8\r\nCache-Control: no-store\r\n\r\n'
+}
+softkey() {
+    printf '<SoftKeyItem><Name>%s</Name><URL>%s</URL><Position>%s</Position></SoftKeyItem>\n' \
+        "$(printf '%s' "$1" | xml_escape)" "$(printf '%s' "$2" | xml_escape)" "$3"
+}
+overview_keys() {
+    softkey Weather "$base?page=weather" 1
+    softkey Calendar "$base?page=calendar" 2
+    softkey Mac "$base?page=mac" 3
+    softkey More "$base?page=features" 4
+}
+nav() {
+    nav_parent=${1:-menu}
+    [ "$nav_parent" = menu ] || softkey Home "$base?page=menu" 3
+    case "$nav_parent" in
+        messages|messages-inbox|messages-sent|message-*|reminders)
+            nav_parent="$nav_parent$ui_context" ;;
+    esac
+    softkey Back "$base?page=$nav_parent" 4
+}
+menu_title() {
+    printf '<CiscoIPPhoneIconFileMenu><Title>%s</Title>\n' "$(bounded_escape "$1")"
+    [ -z "${2:-}" ] || printf '<Prompt>%s</Prompt>\n' "$(bounded_escape "$2")"
+}
+text() {
+    title=$1; prompt=$2; content=$3; text_page=${4:-menu}; text_parent=${5:-menu}
+    printf '<CiscoIPPhoneText><Title>%s</Title><Prompt>%s</Prompt><Text>%s</Text>\n' \
+        "$(bounded_escape "$title")" "$(bounded_escape "$prompt")" "$content"
+    [ "$text_page" = "$text_parent" ] || softkey Refresh "$base?page=$text_page" 1
+    nav "$text_parent"
+    printf '</CiscoIPPhoneText>\n'
+}
+item() {
+    label_limit=31
+    printf '<MenuItem>'
+    if [ "$#" -ge 3 ]; then
+        label_limit=63
+        printf '<IconIndex>%s</IconIndex>' "$3"
+    fi
+    printf '<Name>%s</Name><URL>%s</URL></MenuItem>\n' \
+        "$(bounded_escape "$1" "$label_limit")" "$(printf '%s' "$2" | xml_escape)"
+}
+icon() { printf '<IconItem><Index>%s</Index><URL>%s/phone-icons/graphite/%s.png</URL></IconItem>\n' "$1" "$site" "$2"; }
+select_menu() { softkey "${2:-Open}" SoftKey:Select 1; nav "${1:-menu}"; }
+
+case "${QUERY_STRING:-}" in ''|page=*|action=*) ;; *) printf 'Status: 404 Not Found\r\nContent-Type: text/plain\r\n\r\nUnknown request\n'; exit 0 ;; esac
+page=$(query_value page || true)
+action=$(query_value action || true)
+[ -n "$page" ] || page=menu
+ui_context=''; ui_context_xml=''; messages_parent=menu; reminder_parent=calendar
+if [ "$(query_value from || true)" = features ]; then
+    ui_context='&from=features'; ui_context_xml='&amp;from=features'
+    messages_parent=features; reminder_parent=features
+fi
+
+if [ -n "$action" ]; then
+    if [ "${REMOTE_ADDR:-}" != "192.0.2.20" ]; then
+        printf 'Status: 403 Forbidden\r\nContent-Type: text/plain\r\n\r\nPhone actions require the provisioned handset.\n'
+        exit 0
+    fi
+    case "$action" in
+        message-send)
+            recipient=$(query_value recipient || true)
+            case "$recipient" in 1002|1003) ;; *) recipient=1002 ;; esac
+            message=$(query_value text || true)
+            message=$(printf '%s' "$message" | tr '\r\n' '  ' | cut -c 1-2048)
+            if [ -z "$message" ]; then
+                header; text 'Message not sent' 'Desk Hub' 'Enter a message and press Send.' messages messages; exit 0
+            fi
+            id="$(date +%s)-$$"
+            "$store" message "$id" 1001 "$recipient" "$message"
+            if /usr/libexec/cisco-deliver "$recipient" "$message" >/tmp/cisco-delivery-$id.log 2>&1; then
+                title='Message sent'
+                result="Sent to extension $recipient."
+            else
+                title='Message saved'
+                result="Saved for extension $recipient. The recipient may be offline or may not support SIP chat."
+            fi
+            rm -f "/tmp/cisco-delivery-$id.log"
+            header; text "$title" 'Desk Hub' "$result" messages messages; exit 0
+            ;;
+        mark-read)
+            id=$(query_value id || true)
+            "$store" read-message "$id"
+            header; printf '<CiscoIPPhoneExecute><ExecuteItem Priority="0" URL="%s?page=messages"/></CiscoIPPhoneExecute>\n' "$base"; exit 0
+            ;;
+        mac-*)
+            if [ ! -f "$data/settings/mac_actions_enabled" ]; then
+                header; text 'Action unavailable' 'Mac controls' 'Mac controls are disabled.' mac-control mac; exit 0
+            fi
+            "$store" command "${action#mac-}" >/dev/null
+            header; text 'Action queued' 'Mac controls' 'The Mac helper will run the action on its next sync.' mac-control mac-control; exit 0
+            ;;
+        reminders-enable) "$store" config reminders_enabled 1 ;;
+        reminders-disable) "$store" config reminders_enabled 0 ;;
+        reminders-lead-*)
+            lead=${action#reminders-lead-}
+            case "$lead" in 5|10|15) "$store" config reminder_lead "$lead" ;; *) exit 0 ;; esac ;;
+        *) printf 'Status: 404 Not Found\r\nContent-Type: text/plain\r\n\r\nUnknown action\n'; exit 0 ;;
+    esac
+    header; printf '<CiscoIPPhoneExecute><ExecuteItem Priority="0" URL="%s?page=reminders%s"/></CiscoIPPhoneExecute>\n' "$base" "$ui_context_xml"; exit 0
+fi
+
+case "$page" in
+    menu|status|weather|calendar|calendar-today|calendar-tomorrow|calendar-event-*|numbers|messages|messages-inbox|messages-sent|message-new|message-reply|message-*|mac|mac-status|mac-control|reminders|reminder-help|features|arrival) ;;
     *) printf 'Status: 404 Not Found\r\nContent-Type: text/plain\r\n\r\nUnknown page\n'; exit 0 ;;
 esac
-printf 'Content-Type: text/xml; charset=UTF-8\r\nCache-Control: no-store\r\n'
-[ "$page" = status ] && printf 'Refresh: 15; url=%s?page=status\r\n' "$base"
-printf '\r\n<?xml version="1.0" encoding="UTF-8"?>\n'
 
-escape_xml() {
-    sed 's/\&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g; s/"/\&quot;/g;'
-}
-softkeys() {
-    printf '<SoftKeyItem><Name>Home</Name><URL>%s?page=menu</URL><Position>3</Position></SoftKeyItem>\n' "$base"
-    printf '<SoftKeyItem><Name>Exit</Name><URL>Init:Services</URL><Position>4</Position></SoftKeyItem>\n'
-}
-menu_item() {
-    printf '<MenuItem><Name>%s</Name><URL>%s?page=%s</URL></MenuItem>\n' "$1" "$base" "$2"
-}
-if [ "$page" = menu ]; then
-    printf '<CiscoIPPhoneMenu><Title>Cisco 8845</Title><Prompt>OpenWrt Phone Console</Prompt>\n'
-    menu_item '1. Router and phone status' status
-    menu_item '2. Internal calls and tests' numbers
-    menu_item '3. Video / Bluetooth / AI' features
-    menu_item '4. First connection' arrival
-    printf '<SoftKeyItem><Name>Select</Name><URL>SoftKey:Select</URL><Position>1</Position></SoftKeyItem>\n'
-    softkeys
-    printf '</CiscoIPPhoneMenu>\n'
+if [ "$page" = message-new ]; then
+    header
+    menu_title 'New message'
+    item '1002  Mac' "$base?page=message-compose&recipient=1002$ui_context" 0
+    item '1003  iPhone' "$base?page=message-compose&recipient=1003$ui_context" 0
+    icon 0 people
+    select_menu messages
+    printf '</CiscoIPPhoneIconFileMenu>\n'
     exit 0
 fi
 
-printf '<CiscoIPPhoneText><Title>Cisco 8845 - %s</Title><Prompt>OpenWrt Phone Console</Prompt><Text>' "$page"
+if [ "$page" = message-compose ] || [ "$page" = message-reply ]; then
+    recipient=1002
+    recipient=$(query_value recipient || printf '1002')
+    case "$recipient" in 1002|1003) ;; *) recipient=1002 ;; esac
+    header
+    printf '<CiscoIPPhoneInput><Title>Message to %s</Title>\n' "$recipient"
+    printf '<URL>%s?action=message-send&amp;recipient=%s%s</URL>\n' "$base" "$recipient" "$ui_context_xml"
+    printf '<InputItem><DisplayName>Messages</DisplayName><QueryStringParam>text</QueryStringParam><InputFlags>A</InputFlags><DefaultValue></DefaultValue></InputItem>\n'
+    softkey Send SoftKey:Submit 1
+    parent=message-new
+    if [ "$page" = message-reply ]; then
+        id=$(query_value id || true)
+        case "$id" in ''|*[!A-Za-z0-9-]*) parent=messages-inbox ;; *) parent="message-$id" ;; esac
+    fi
+    nav "$parent"
+    printf '</CiscoIPPhoneInput>\n'
+    exit 0
+fi
+
 case "$page" in
-status)
-    {
-        printf 'OpenWrt services: online\n'
-        awk '{printf "Router uptime: %.1f hours\n", $1/3600}' /proc/uptime
-        awk '/MemAvailable:/{printf "Available RAM: %.0f MiB\n", $2/1024}' /proc/meminfo
-        df -k /overlay | awk 'NR==2 {printf "Free storage: %.1f MiB\n", $4/1024}'
-        if [ -r /tmp/cisco-console/pbx-status ]; then
-            cat /tmp/cisco-console/pbx-status
-        else
-            printf 'PBX: waiting for first status update\n'
+    calendar|calendar-today|calendar-tomorrow|calendar-event-*)
+        suffix=${page#calendar}
+        case "$suffix" in
+            '') file=home.xml; require_ok=no ;;
+            -today|-tomorrow) file="${suffix#-}.xml"; require_ok=yes ;;
+            -event-*)
+                id=${suffix#-event-}
+                case "$id" in ''|*[!0-9]*) id=-1 ;; esac
+                [ "$id" -ge 0 ] && [ "$id" -lt 20 ] || { header; text 'Calendar' 'Desk Hub' 'Event not found.' calendar calendar; exit 0; }
+                file="event-$id.xml"; require_ok=yes ;;
+        esac
+        if ! fresh "$calendar_dir/meta_epoch" "$calendar_max_age" && [ "$calendar_source" != public-ics ]; then
+            header
+            if [ "$page" = calendar ]; then
+                text 'Calendar' 'Calendar unavailable' 'Set up an iCloud subscription to display your schedule.' calendar menu
+            else
+                text 'Calendar not synced' 'Calendar' 'Configure the calendar feed and refresh it on the router.' "$page" calendar
+            fi
+            exit 0
         fi
-        printf 'Mac AI: not connected\nEncryption: not configured\n'
-    } | escape_xml
-    ;;
-numbers)
-    printf '1001: Cisco 8845\n1002: Mac / mobile softphone\n600: echo test (speak and listen)\n601: tone test (5 seconds)\n\nLocal extensions only.\nAI, radio and external calls are not connected.\n'
-    ;;
-features)
-    printf 'Video: H.264 passthrough prepared; phone test pending.\nBluetooth: pair a mobile on the 8845 after arrival.\nAI voice and camera snapshots: Mac backend pending.\nTLS/SRTP padlock: phone certificate setup pending.\n'
-    ;;
-arrival)
-    printf '1. Supply power using an adapter or PoE injector. Use a PoE injector if the switch does not supply power.\n2. Connect the phone NETWORK port to OpenWrt LAN.\n3. Record MAC and Active Load.\n4. Enroll the phone profile.\n5. Register 1001, then dial 600 and 601.\n'
-    ;;
+        calendar_status=$(value "$calendar_dir/status" unknown)
+        if [ "$require_ok" = yes ] && [ "$calendar_status" != ok ]; then
+            header
+            if [ "$calendar_source" = public-ics ]; then
+                text 'Calendar unavailable' 'Calendar' 'Check the calendar feed and last successful refresh.' "$page" calendar
+            else
+                text 'Calendar unavailable' 'Calendar' 'Check the calendar settings.' "$page" calendar
+            fi
+            exit 0
+        fi
+        if [ ! -r "$calendar_dir/$file" ]; then
+            header; text 'Event not found' 'Calendar' 'Return to the calendar and select an event.' calendar calendar; exit 0
+        fi
+        header_document_passthrough
+        if [ "$calendar_source" = public-ics ]; then
+            cached_prompt=
+            case "$calendar_health" in
+                subscription_unavailable) cached_prompt='Feed unavailable (cached)' ;;
+                ok) fresh "$calendar_dir/meta_epoch" "$calendar_max_age" || cached_prompt='Stale calendar cache' ;;
+                *) cached_prompt='Update paused (cached)' ;;
+            esac
+            if [ -n "$cached_prompt" ]; then
+                sed "s@<Prompt>[^<]*</Prompt>@<Prompt>$cached_prompt</Prompt>@" "$calendar_dir/$file"
+            else cat "$calendar_dir/$file"; fi
+        else cat "$calendar_dir/$file"; fi
+        exit 0
+        ;;
 esac
-printf '</Text>\n'
-printf '<SoftKeyItem><Name>Refresh</Name><URL>%s?page=%s</URL><Position>1</Position></SoftKeyItem>\n' "$base" "$page"
-softkeys
-printf '</CiscoIPPhoneText>\n'
+
+case "$page" in
+    menu)
+        next_event='Calendar not synced'
+        if fresh "$calendar_dir/meta_epoch" "$calendar_max_age" || [ "$calendar_source" = public-ics ]; then
+            next_event=$(value "$calendar_dir/phone-summary.txt" 'Calendar has no updates')
+        fi
+        weather='Weather not updated'
+        fresh "$data/status/weather_epoch" 1500 && weather=$(value "$data/status/weather-summary" "$weather")
+        mac_line='Mac not synced'
+        if fresh "$data/status/mac_epoch" 120 && [ -r "$data/status/mac.txt" ]; then
+            disk=$(sed -n 's/^Free disk \(.*\)$/\1/p' "$data/status/mac.txt")
+            mac_line="Mac online${disk:+ | $disk free}"
+        fi
+        stamp=$(TZ=@DISPLAY_TIMEZONE@ date '+%H:%M')
+        header 60 menu
+        menu_title "$stamp · Desk Hub"
+        item "$next_event" "$base?page=calendar" 0
+        item "Weather: $weather" "$base?page=weather" 1
+        item "$mac_line" "$base?page=mac" 2
+        item "Messages  ·  $(inbox_summary)" "$base?page=messages" 3
+        icon 0 calendar; icon 1 weather; icon 2 mac; icon 3 mail
+        overview_keys
+        printf '</CiscoIPPhoneIconFileMenu>\n'; exit 0
+        ;;
+    weather)
+        header 60 weather
+        if fresh "$data/status/weather_epoch" 1500 && [ -r "$data/status/weather.txt" ]; then
+            weather=$(xml_escape < "$data/status/weather.txt")
+            text 'Weather' 'Local forecast' "$weather" weather menu
+        else
+            text 'Weather' 'Local forecast' 'Weather is unavailable. Check the location settings and refresh later.' weather menu
+        fi
+        exit 0
+        ;;
+    status)
+        state=$( {
+            printf 'Router uptime: '; awk '{printf "%.1f hours\n", $1/3600}' /proc/uptime
+            awk '/MemAvailable:/{printf "Free RAM: %.0f MiB\n", $2/1024}' /proc/meminfo
+            df -k /overlay | awk 'NR==2 {printf "Free storage: %.1f MiB\n", $4/1024}'
+            if [ -r "$status_dir/pbx-status" ]; then
+                sed -e 's/^PBX: running$/PBX: running/' \
+                    -e 's/^PBX: not responding$/PBX: not responding/' \
+                    -e 's/: registered, reachable$/: Online/' \
+                    -e 's/: registered, unreachable$/: Registered, unreachable/' \
+                    -e 's/: registered, checking reachability$/: Checking reachability/' \
+                    -e 's/: not registered$/: Not registered/' -e 's/: unknown$/: Unknown/' \
+                    -e 's/^Updated: /Updated: /' "$status_dir/pbx-status"
+            else
+                printf 'Waiting for extension status\n'
+            fi
+        } | xml_escape)
+        header 15 status; text 'System status' 'OpenWrt status' "$state" status features; exit 0
+        ;;
+    numbers)
+        header
+        menu_title 'Extensions'
+        for entry in '1002|Mac Linphone' '1003|iPhone Linphone' '600|Echo test' '601|Five-second tone'; do
+            number=${entry%%|*}; label=${entry#*|}
+            item "$number  $label" "Dial:$number" 0
+        done
+        icon 0 people
+        select_menu features Dial
+        printf '</CiscoIPPhoneIconFileMenu>\n'; exit 0
+        ;;
+    messages)
+        header
+        menu_title 'Messages' "$(inbox_summary)"
+        item 'Inbox' "$base?page=messages-inbox$ui_context" 0
+        item 'New message' "$base?page=message-new$ui_context" 0
+        item 'Sent' "$base?page=messages-sent$ui_context" 0
+        icon 0 mail
+        select_menu "$messages_parent"; printf '</CiscoIPPhoneIconFileMenu>\n'; exit 0
+        ;;
+    messages-inbox|messages-sent)
+        title=$([ "$page" = messages-inbox ] && printf Inbox || printf Sent)
+        entries=$(
+            count=0
+            if [ -r "$data/messages/index" ]; then
+                for id in $(awk '{line[NR]=$0} END {for (i=NR;i>=1;i--) print line[i]}' "$data/messages/index"); do
+                    case "$id" in (*[!A-Za-z0-9-]*) continue ;; esac
+                    file="$data/messages/$id"
+                    [ -f "$file" ] || continue
+                    to=$(field "$file" To); from=$(field "$file" From)
+                    [ "$page" = messages-sent ] && [ "$from" != 1001 ] && continue
+                    [ "$page" = messages-inbox ] && [ "$to" != 1001 ] && continue
+                    subject=$(field "$file" Text)
+                    stamp=$(field "$file" Date | cut -c 6-)
+                    read_state=$(field "$file" Read)
+                    marker=''
+                    [ "$page" = messages-inbox ] && [ "$read_state" = no ] && marker='* '
+                    item "$marker$stamp - $subject" "$base?page=message-$id$ui_context" 0
+                    count=$((count + 1))
+                    [ "$count" -lt 20 ] || break
+                done
+            fi
+        )
+        header
+        if [ -z "$entries" ]; then
+            printf '<CiscoIPPhoneText><Title>%s</Title><Text>No messages.</Text>\n' "$title"
+            softkey Write "$base?page=message-new$ui_context" 1
+            nav messages
+            printf '</CiscoIPPhoneText>\n'; exit 0
+        fi
+        menu_title "$title"
+        printf '%s\n' "$entries"
+        icon 0 mail
+        softkey Open SoftKey:Select 1
+        softkey Write "$base?page=message-new$ui_context" 2
+        nav messages
+        printf '</CiscoIPPhoneIconFileMenu>\n'; exit 0
+        ;;
+    message-*)
+        id=${page#message-}
+        case "$id" in ''|*[!A-Za-z0-9-]*) header; text 'Messages' 'Desk Hub' 'Message not found.' messages messages; exit 0 ;; esac
+        file="$data/messages/$id"
+        if [ ! -f "$file" ]; then header; text 'Messages' 'Desk Hub' 'Message not found.' messages messages; exit 0; fi
+        to=$(field "$file" To); from=$(field "$file" From)
+        [ "$to" = 1001 ] && "$store" read-message "$id"
+        body=$( {
+            field "$file" Date; printf '\nFrom: %s | To: %s\n\n' "$from" "$to"
+            sed -n 's/^Text: //p' "$file"
+        } | xml_escape)
+        header; printf '<CiscoIPPhoneText><Title>Messages</Title><Prompt>LAN messages</Prompt><Text>%s</Text>\n' "$body"
+        if [ "$from" != 1001 ]; then
+            softkey Reply "$base?page=message-reply&recipient=$from&id=$id$ui_context" 1
+            nav messages-inbox
+        else
+            softkey Refresh "$base?page=message-$id" 1
+            nav messages-sent
+        fi
+        printf '</CiscoIPPhoneText>\n'; exit 0
+        ;;
+    mac|mac-status)
+        if ! fresh "$data/status/mac_epoch" 120 || [ ! -r "$data/status/mac.txt" ]; then
+            [ "$page" = mac ] && parent=menu || parent=mac
+            header; text 'Mac status' 'Not synced' 'Start the optional Mac status publisher to show desktop status.' "$page" "$parent"; exit 0
+        fi
+        header
+        if [ "$page" = mac-status ]; then
+            mac_status=$(sed -e 's/^Mac running \(.*\) hours$/Mac running \1 hours/' \
+                -e 's/^Load /Load /' -e 's/ cores$/ cores/' \
+                -e 's/^Free memory /Free memory /' -e 's/^Free disk /Free disk /' \
+                -e 's/^SIP status is shown by OpenWrt\.$/See extension status on the router./' \
+                "$data/status/mac.txt" | xml_escape)
+            text 'Mac details' 'Online' "$mac_status" mac-status mac; exit 0
+        fi
+        uptime=$(sed -n 's/^Mac running \(.*\) hours$/\1/p' "$data/status/mac.txt")
+        disk=$(sed -n 's/^Free disk \(.*\)$/\1/p' "$data/status/mac.txt")
+        load=$(sed -n 's/^Load \(.*\) cores$/\1/p' "$data/status/mac.txt")
+        menu_title 'Mac status' 'Online'
+        item "Uptime: ${uptime:--} hours" "$base?page=mac-status" 0
+        item "Free storage: ${disk:--}" "$base?page=mac-status" 0
+        item "Load: ${load:--}" "$base?page=mac-status" 0
+        if [ -f "$data/settings/mac_actions_enabled" ]; then
+            item 'Mac controls' "$base?page=mac-control" 1
+        fi
+        icon 0 mac; icon 1 control
+        select_menu menu
+        printf '</CiscoIPPhoneIconFileMenu>\n'; exit 0
+        ;;
+    mac-control)
+        if [ ! -f "$data/settings/mac_actions_enabled" ]; then
+            header; text 'Mac controls' 'Disabled' 'Enable the optional Mac controls on the router.' mac-control mac; exit 0
+        fi
+        header
+        menu_title 'Mac controls'
+        item 'Play sound' "$base?action=mac-play-sound" 0
+        item 'Mute' "$base?action=mac-mute-mac" 1
+        item 'Unmute' "$base?action=mac-unmute-mac" 1
+        item 'Open Calendar' "$base?action=mac-open-calendar" 2
+        item 'Open Linphone' "$base?action=mac-open-linphone" 3
+        item 'Start screensaver' "$base?action=mac-screen-saver" 3
+        icon 0 bell; icon 1 control; icon 2 calendar; icon 3 mac
+        select_menu mac Run; printf '</CiscoIPPhoneIconFileMenu>\n'; exit 0
+        ;;
+    reminders)
+        enabled=$(value "$data/settings/reminders_enabled" 0)
+        lead=$(value "$data/settings/reminder_lead" 5)
+        if [ "$enabled" = 1 ]; then
+            toggle=disable; label='Disable reminders'; prompt="Rings $lead minutes before"
+        else
+            toggle=enable; label='Enable reminders'; prompt='Reminders are off'
+        fi
+        header
+        menu_title 'Calendar reminders' "$prompt"
+        item "$label" "$base?action=reminders-$toggle$ui_context" 0
+        for minutes in 5 10 15; do item "$minutes minutes before" "$base?action=reminders-lead-$minutes$ui_context" 0; done
+        item 'How reminders work' "$base?page=reminder-help$ui_context" 1
+        icon 0 bell; icon 1 info
+        select_menu "$reminder_parent" Set; printf '</CiscoIPPhoneIconFileMenu>\n'; exit 0
+        ;;
+    reminder-help)
+        header; text 'How reminders work' 'Calendar reminders' "$(printf '%b' 'The phone rings before an event when reminders are enabled.\nReminders skip active calls and quiet hours and require current calendar data.' | xml_escape)" "reminder-help$ui_context" reminders; exit 0
+        ;;
+    features)
+        header
+        menu_title 'More'
+        item 'Messages' "$base?page=messages&from=features" 0
+        item 'Calendar reminders' "$base?page=reminders&from=features" 1
+        item 'Extensions' "$base?page=numbers" 2
+        item 'System status' "$base?page=status" 3
+        item 'Exit Desk Hub' 'Init:Services' 3
+        icon 0 mail; icon 1 bell; icon 2 people; icon 3 info
+        select_menu menu; printf '</CiscoIPPhoneIconFileMenu>\n'; exit 0
+        ;;
+    arrival)
+        header; text 'Help' 'Extension 1001' "$(printf '%b' 'Use the softkeys to switch pages. Select a calendar event for details.\n\nPress Back to return. The Messages key opens the inbox.' | xml_escape)" arrival features; exit 0
+        ;;
+esac

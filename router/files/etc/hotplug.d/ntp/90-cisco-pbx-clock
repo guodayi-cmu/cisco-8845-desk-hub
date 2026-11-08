@@ -1,0 +1,39 @@
+#!/bin/sh
+# OpenWrt ntpd hook. A large wall-clock step can expire PJSIP contacts while
+# the handset's monotonic registration timer still considers them valid.
+# Asterisk waits for existing calls to finish before reconnecting endpoints.
+state=/var/run/cisco-pbx-clock
+case "${ACTION:-}" in
+    stratum) [ -e "$state/initial-sync" ] && exit 0 ;;
+    step)
+        awk -v value="${offset:-0}" 'BEGIN {
+            if (value !~ /^[-+]?[0-9]+([.][0-9]+)?$/) exit 1;
+            exit !(value >= 30 || value <= -30)
+        }' || exit 0
+        ;;
+    *) exit 0 ;;
+esac
+
+/etc/init.d/asterisk enabled || exit 0
+/usr/sbin/asterisk -rx 'core show uptime' >/dev/null 2>&1 || exit 0
+umask 077
+mkdir -p "$state"
+mkdir "$state/lock" 2>/dev/null || exit 0
+trap 'rmdir "$state/lock" 2>/dev/null' EXIT
+[ "$ACTION" = stratum ] && [ -e "$state/initial-sync" ] && exit 0
+
+# step and stratum may arrive together. Rate-limit against uptime, never date.
+now=$(cut -d. -f1 /proc/uptime)
+last=0
+[ -r "$state/last-recovery" ] && read -r last < "$state/last-recovery"
+case "$last" in ''|*[!0-9]*) last=0 ;; esac
+if [ "$last" -gt 0 ] && [ "$((now - last))" -ge 0 ] && [ "$((now - last))" -lt 120 ]; then
+    [ "$ACTION" = stratum ] && touch "$state/initial-sync"
+    exit 0
+fi
+
+if /usr/sbin/asterisk -rx 'core restart when convenient' >/dev/null 2>&1; then
+    printf '%s\n' "$now" > "$state/last-recovery"
+    touch "$state/initial-sync"
+    logger -t cisco-pbx-clock 'NTP synchronized/stepped: requested PBX restart after active calls end'
+fi

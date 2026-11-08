@@ -21,6 +21,7 @@ local_net=192.0.2.0/24
 [lan-phone](!)
 type=endpoint
 context=internal
+message_context=messages
 disallow=all
 allow=g722,ulaw,alaw,h264
 direct_media=no
@@ -43,6 +44,7 @@ permit=192.0.2.0/24
 auth=auth1001
 aors=1001
 callerid=Cisco 8845 <1001>
+mailboxes=1001@desk
 [auth1001]
 type=auth
 auth_type=userpass

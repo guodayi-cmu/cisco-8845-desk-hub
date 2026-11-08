@@ -1,0 +1,47 @@
+#!/bin/sh
+# Authenticate only this phone so its native /CGI/Screenshot and /CGI/Execute
+# endpoints remain usable for LAN diagnostics without trusting arbitrary peers.
+set -eu
+
+state=${CISCO_STATE_DIR:-/srv/cisco/state}
+credentials=$state/cgi-auth
+remote=${REMOTE_ADDR:-}
+
+query_value() {
+    key=$1
+    old_ifs=$IFS
+    IFS='&'
+    for part in ${QUERY_STRING:-}; do
+        case "$part" in
+            "$key="*)
+                IFS=$old_ifs
+                printf '%s' "${part#*=}"
+                return 0
+                ;;
+        esac
+    done
+    IFS=$old_ifs
+    return 1
+}
+
+unauthorized() {
+    printf 'Content-Type: text/plain; charset=UTF-8\r\nCache-Control: no-store\r\n\r\nUNAUTHORIZED'
+    exit 0
+}
+
+[ -r "$credentials" ] || unauthorized
+expected_user=$(sed -n '1p' "$credentials")
+expected_password=$(sed -n '2p' "$credentials")
+supplied_user=$(query_value UserID || true)
+supplied_password=$(query_value Password || true)
+device=$(query_value devicename || true)
+
+expected_device=$(sed -n '3p' "$credentials")
+expected_ip=$(sed -n '4p' "$credentials")
+[ -n "$expected_user" ] && [ -n "$expected_password" ] &&
+[ -n "$expected_ip" ] && [ -n "$expected_device" ] || unauthorized
+[ "$remote" = "$expected_ip" ] && [ "$device" = "$expected_device" ] &&
+[ "$supplied_user" = "$expected_user" ] &&
+[ "$supplied_password" = "$expected_password" ] || unauthorized
+
+printf 'Content-Type: text/plain; charset=UTF-8\r\nCache-Control: no-store\r\n\r\nAUTHORIZED'

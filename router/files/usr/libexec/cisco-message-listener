@@ -1,0 +1,72 @@
+#!/bin/sh
+# Local AMI listener. MESSAGE bodies arrive URI-encoded and are never evaluated.
+set -eu
+state=/srv/cisco/state
+manager_config=/etc/asterisk/manager-user.conf
+store=/usr/libexec/cisco-store
+
+secret=$(sed -n 's/^secret=//p' "$manager_config" | head -n 1)
+[ -n "$secret" ] || exit 1
+
+decode() { printf '%b' "$(printf '%s' "${1//+/ }" | sed 's/%/\\x/g')"; }
+fifo_in=/tmp/cisco-ami-in.$$
+fifo_out=/tmp/cisco-ami-out.$$
+nc_pid=
+cleanup() {
+    trap - EXIT TERM INT HUP
+    exec 3>&- 4>&-
+    [ -z "$nc_pid" ] || kill "$nc_pid" 2>/dev/null || true
+    [ -z "$nc_pid" ] || wait "$nc_pid" 2>/dev/null || true
+    rm -f "$fifo_in" "$fifo_out"
+}
+trap cleanup EXIT
+trap 'exit 0' TERM INT HUP
+
+event=
+from=
+to=
+body=
+counter=0
+flush_event() {
+    if [ "$event" = CiscoMessage ]; then
+        case "$from" in 1001|1002|1003) ;; *) from=unknown ;; esac
+        case "$to" in 1001|1002|1003) ;;
+            *)
+                from=; to=; body=; event=
+                return 0
+                ;;
+        esac
+        decoded=$(decode "$body" | tr '\r\n\000' '   ')
+        if [ -n "$decoded" ]; then
+            counter=$((counter + 1))
+            id="msg-$(date +%s)-$$-$counter"
+            "$store" message "$id" "$from" "$to" "$decoded"
+        fi
+    fi
+    from=; to=; body=; event=
+}
+
+while :; do
+    rm -f "$fifo_in" "$fifo_out"
+    mkfifo "$fifo_in" "$fifo_out"
+    nc 127.0.0.1 5038 < "$fifo_in" > "$fifo_out" &
+    nc_pid=$!
+    exec 3>"$fifo_in"
+    exec 4<"$fifo_out"
+    printf 'Action: Login\r\nUsername: cisco\r\nSecret: %s\r\nEvents: on\r\n\r\n' "$secret" >&3
+    while IFS= read -r line <&4; do
+        line=${line%$'\r'}
+        case "$line" in
+            '') flush_event ;;
+            'UserEvent: CiscoMessage') event=CiscoMessage ;;
+            'CiscoFrom: '*) from=${line#CiscoFrom: } ;;
+            'CiscoTo: '*) to=${line#CiscoTo: } ;;
+            'CiscoBody: '*) body=${line#CiscoBody: } ;;
+        esac
+    done
+    exec 3>&- 4>&-
+    kill "$nc_pid" 2>/dev/null || true
+    wait "$nc_pid" 2>/dev/null || true
+    nc_pid=
+    sleep 2
+done

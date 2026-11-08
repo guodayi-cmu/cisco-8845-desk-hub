@@ -1,0 +1,91 @@
+#!/bin/sh
+# Small POST-only endpoint for the dashboard's fixed set of local actions.
+set -efu
+state=${CISCO_STATE_DIR:-/srv/cisco/state}
+store=${CISCO_STORE:-/usr/libexec/cisco-store}
+
+if [ "${REQUEST_METHOD:-GET}" != POST ]; then
+    printf 'Status: 405 Method Not Allowed\r\nContent-Type: application/json\r\nAllow: POST\r\n\r\n{"ok":false,"error":"POST required"}\n'
+    exit 0
+fi
+if [ "${HTTP_ORIGIN:-}" != "http://192.0.2.1:8089" ]; then
+    printf 'Status: 403 Forbidden\r\nContent-Type: application/json\r\n\r\n{"ok":false,"error":"request marker missing"}\n'
+    exit 0
+fi
+
+input=$(head -c 8192 || true)
+decode() { printf '%b' "$(printf '%s' "${1//+/ }" | sed 's/%/\\x/g')"; }
+form_value() {
+    key=$1
+    old_ifs=$IFS
+    IFS='&'
+    for part in $input; do
+        case "$part" in "$key="*) decode "${part#*=}"; IFS=$old_ifs; return 0 ;; esac
+    done
+    IFS=$old_ifs
+    return 1
+}
+json_string() {
+    escaped=$(printf '%s' "$1" | awk '
+        BEGIN { first = 1 }
+        {
+            gsub(/\\/, "\\\\"); gsub(/"/, "\\\""); gsub(/\t/, " ")
+            gsub(/\r/, ""); if (!first) printf "\\n"; printf "%s", $0; first = 0
+        }
+    ')
+    printf '"%s"' "$escaped"
+}
+reply() {
+    printf 'Content-Type: application/json; charset=UTF-8\r\nCache-Control: no-store\r\n\r\n'
+    printf '{"ok":true,"message":%s}\n' "$(json_string "$1")"
+}
+
+action=$(form_value action || true)
+case "$action" in
+    mac-play-sound|mac-mute-mac|mac-unmute-mac|mac-open-calendar|mac-open-linphone|mac-screen-saver)
+        if [ ! -f "$state/settings/mac_actions_enabled" ]; then
+            printf 'Status: 403 Forbidden\r\nContent-Type: application/json\r\n\r\n{"ok":false,"error":"Mac controls are disabled"}\n'
+            exit 0
+        fi
+        id=$("$store" command "${action#mac-}")
+        reply "Queued ${action#mac-}; request $id."
+        ;;
+    reminders-enable|reminders-disable)
+        "$store" config reminders_enabled "$([ "$action" = reminders-enable ] && printf 1 || printf 0)"
+        reply 'Reminder setting updated.'
+        ;;
+    reminders-lead-*)
+        lead=${action#reminders-lead-}
+        case "$lead" in 5|10|15) "$store" config reminder_lead "$lead" ;; *) exit 2 ;; esac
+        reply "Reminder lead set to $lead minutes."
+        ;;
+    message-send)
+        recipient=$(form_value recipient || true)
+        case "$recipient" in 1002|1003) ;; *) reply 'Recipient must be 1002 or 1003.'; exit 0 ;; esac
+        message=$(form_value text || true)
+        message=$(printf '%s' "$message" | tr '\r\n' '  ' | cut -c 1-2048)
+        [ -n "$message" ] || { reply 'Enter a message first.'; exit 0; }
+        id="$(date +%s)-$$"
+        "$store" message "$id" 1001 "$recipient" "$message"
+        if /usr/libexec/cisco-deliver "$recipient" "$message" >/tmp/cisco-delivery-$id.log 2>&1; then
+            reply "Message sent to $recipient through SIP chat."
+        else
+            reply "Message saved for $recipient; the softphone is offline or does not accept SIP messages."
+        fi
+        rm -f "/tmp/cisco-delivery-$id.log"
+        ;;
+    message-read)
+        id=$(form_value id || true)
+        case "$id" in ''|*[!A-Za-z0-9-]*) id='' ;; esac
+        file="$state/messages/$id"
+        if [ -n "$id" ] && [ -f "$file" ] && [ "$(sed -n 's/^To: //p' "$file" | head -n 1)" = 1001 ]; then
+            "$store" read-message "$id"
+            reply 'Message marked as read.'
+        else
+            printf 'Status: 400 Bad Request\r\nContent-Type: application/json\r\n\r\n{"ok":false,"error":"message not found"}\n'
+        fi
+        ;;
+    *)
+        printf 'Status: 400 Bad Request\r\nContent-Type: application/json\r\n\r\n{"ok":false,"error":"unknown action"}\n'
+        ;;
+esac

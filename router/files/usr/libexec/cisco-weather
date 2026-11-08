@@ -1,0 +1,65 @@
+#!/bin/sh
+# Weather is opt-in. Read the location from the local config file.
+set -eu
+status=${CISCO_WEATHER_STATUS_DIR:-/srv/cisco/state/status}
+config=/etc/cisco/weather.conf
+[ -r "$config" ] || exit 0
+option() { sed -n "s/^$1=//p" "$config" | head -n 1; }
+latitude=$(option latitude)
+longitude=$(option longitude)
+zone=$(option timezone)
+[ -n "$latitude" ] && [ -n "$longitude" ] || exit 0
+zone=${zone:-UTC}
+tmp=$(mktemp /tmp/cisco-weather.XXXXXX)
+trap 'rm -f "$tmp"' EXIT
+curl -fsS --proto =https --connect-timeout 8 --max-time 20 --max-filesize 131072 \
+    --get 'https://api.open-meteo.com/v1/forecast' \
+    --data-urlencode "latitude=$latitude" --data-urlencode "longitude=$longitude" \
+    --data-urlencode "timezone=$zone" --data-urlencode 'forecast_days=3' \
+    --data-urlencode 'current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m' \
+    --data-urlencode 'daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max' \
+    -o "$tmp"
+temp=$(jsonfilter -i "$tmp" -e '@.current.temperature_2m')
+feels=$(jsonfilter -i "$tmp" -e '@.current.apparent_temperature')
+humidity=$(jsonfilter -i "$tmp" -e '@.current.relative_humidity_2m')
+wind=$(jsonfilter -i "$tmp" -e '@.current.wind_speed_10m')
+code=$(jsonfilter -i "$tmp" -e '@.current.weather_code')
+valid_at=$(jsonfilter -i "$tmp" -e '@.current.time')
+result_zone=$(jsonfilter -i "$tmp" -e '@.timezone')
+if [ -z "$result_zone" ] || [ -z "$temp" ] || [ -z "$valid_at" ]; then
+    echo 'Forecast is missing required fields' >&2
+    exit 1
+fi
+fetched=$(TZ="$zone" date '+%s %H:%M')
+fetched_epoch=${fetched%% *}
+fetched_clock=${fetched#* }
+case "$code" in
+    0) condition='Clear' ;; 1|2) condition='Partly cloudy' ;; 3) condition='Overcast' ;;
+    45|48) condition='Fog' ;; 51|53|55) condition='Drizzle' ;;
+    56|57|66|67) condition='Freezing rain' ;; 61|63|65) condition='Rain' ;;
+    71|73|75|77) condition='Snow' ;; 80|81|82) condition='Showers' ;;
+    85|86) condition='Snow showers' ;; 95|96|99) condition='Thunderstorms' ;;
+    *) condition='Unknown conditions' ;;
+esac
+summary=$(printf '%.0f°C  %s' "$temp" "$condition")
+{
+    printf '%s\nFeels %.0f°C  |  Humidity %s%%  |  Wind %.0f km/h\n\n' "$summary" "$feels" "$humidity" "$wind"
+    index=0
+    while [ "$index" -lt 3 ]; do
+        day=$(jsonfilter -i "$tmp" -e "@.daily.time[$index]" 2>/dev/null || true)
+        [ -n "$day" ] || break
+        high=$(jsonfilter -i "$tmp" -e "@.daily.temperature_2m_max[$index]")
+        low=$(jsonfilter -i "$tmp" -e "@.daily.temperature_2m_min[$index]")
+        rain=$(jsonfilter -i "$tmp" -e "@.daily.precipitation_probability_max[$index]")
+        printf '%s  Low %.0f°  High %.0f°C  Precip %s%%\n' "${day#????-}" "$low" "$high" "$rain"
+        index=$((index + 1))
+    done
+    printf '\nOpen-Meteo | Updated %s\n' "$fetched_clock"
+} > "$status/weather.txt.new"
+printf '%s\n' "$summary" > "$status/weather-summary.new"
+printf '%s\n' "$fetched_epoch" > "$status/weather_epoch.new"
+cp "$tmp" "$status/weather.json.new"
+for cache in weather.txt weather-summary weather.json weather_epoch; do
+    chmod 644 "$status/$cache.new"
+    mv "$status/$cache.new" "$status/$cache"
+done

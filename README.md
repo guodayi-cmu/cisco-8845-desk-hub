@@ -1,7 +1,9 @@
 # Cisco 8845 Desk Hub
 
 OpenWrt and Asterisk provisioning for a Cisco 8845 Enterprise SIP desk phone.
-Dial **600** for echo or **601** for a five-second test tone.
+Dial **600** for echo or **601** for a five-second test tone. The native
+Desk Hub and browser dashboard at port 8089 display call status, weather, and
+SIP messages. The Messages key opens the handset inbox.
 
 Use Python 3.11 or later to generate a private bundle with your own LAN and phone details.
 

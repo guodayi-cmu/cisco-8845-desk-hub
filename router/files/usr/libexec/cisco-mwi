@@ -1,0 +1,58 @@
+#!/bin/sh
+# Publish the 8845 XML inbox counts through Asterisk external MWI.
+set -eu
+state=${CISCO_STATE_DIR:-/srv/cisco/state}
+manager_config=${AMI_CONFIG:-/etc/asterisk/manager-user.conf}
+manager_host=${AMI_HOST:-127.0.0.1}
+manager_port=${AMI_PORT:-5038}
+mailbox=${CISCO_MWI_MAILBOX:-1001@desk}
+settle=${AMI_SETTLE_SECONDS:-1}
+
+[ "${1:-sync}" = sync ] || exit 2
+command -v nc >/dev/null 2>&1 || exit 3
+if [ -n "${AMI_CONFIG:-}" ]; then
+    secret=$(sed -n 's/^secret=//p' "$manager_config" | head -n 1)
+elif [ -r "$state/ami-secret" ]; then
+    secret=$(head -n 1 "$state/ami-secret")
+else
+    secret=$(sed -n 's/^secret=//p' "$manager_config" | head -n 1)
+fi
+[ -n "$secret" ] || exit 4
+
+new=0
+old=0
+if [ -r "$state/messages/index" ]; then
+    for id in $(awk '{ line[NR]=$0 } END { for (i=NR; i>=1; i--) print line[i] }' "$state/messages/index"); do
+        case "$id" in ''|*[!A-Za-z0-9-]*) continue ;; esac
+        file="$state/messages/$id"
+        [ -f "$file" ] || continue
+        [ "$(sed -n 's/^To: //p' "$file" | head -n 1)" = 1001 ] || continue
+        if [ "$(sed -n 's/^Read: //p' "$file" | head -n 1)" = yes ]; then
+            old=$((old + 1))
+        else
+            new=$((new + 1))
+        fi
+    done
+fi
+
+out=$(mktemp /tmp/cisco-mwi-out.XXXXXX)
+trap 'rm -f "$out"' EXIT
+{
+    printf '%s\r\n' \
+        'Action: Login' \
+        'Username: cisco'
+    printf 'Secret: %s\r\n' "$secret"
+    printf '%s\r\n' \
+        'Events: off' \
+        '' \
+        'Action: MWIUpdate'
+    printf 'Mailbox: %s\r\n' "$mailbox"
+    printf 'OldMessages: %s\r\n' "$old"
+    printf 'NewMessages: %s\r\n' "$new"
+    printf '\r\n'
+    sleep "$settle"
+} | nc "$manager_host" "$manager_port" > "$out"
+successes=$(grep -c '^Response: Success' "$out" 2>/dev/null || true)
+[ "${successes:-0}" -ge 2 ]
+grep -q '^Response: Error' "$out" 2>/dev/null && exit 5
+exit 0
