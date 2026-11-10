@@ -71,9 +71,17 @@ def profile(password, server, *, service_keys=False, inbox=False,
     fields(line, {"callWaiting": 1, "authName": "1001", "authPassword": password, "sharedLine": "false",
                   "messageWaitingLampPolicy": 3, "ringSettingIdle": 4, "ringSettingActive": 5,
                   "maxNumCalls": 2, "busyTrigger": 2})
-    for button, (number, label) in enumerate(speed_dials, 2):
-        fields(element(lines, "line", button=str(button)),
-               {"featureID": 2, "featureLabel": label, "speedDialNumber": number})
+    if service_keys:
+        shortcuts = (("Weather", "weather"), ("Calendar", "calendar"),
+                     ("Mac status", "mac"), ("Messages", "messages"))
+        for button, (label, page) in enumerate(shortcuts, 2):
+            fields(element(lines, "line", button=str(button)), {
+                "featureID": 20, "featureLabel": label, "serviceURI": f"{base}?page={page}",
+            })
+    else:
+        for button, (number, label) in enumerate(speed_dials, 2):
+            fields(element(lines, "line", button=str(button)),
+                   {"featureID": 2, "featureLabel": label, "speedDialNumber": number})
 
     fields(element(root, "commonProfile"), {"phonePassword": "", "backgroundImageAccess": "true", "callLogBlfEnabled": 0})
     # 8845 capabilities; no 8865-only Wi-Fi, USB or KEM settings are copied.
