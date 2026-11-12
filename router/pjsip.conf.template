@@ -85,3 +85,5 @@ type=aor
 max_contacts=1
 remove_existing=yes
 qualify_frequency=60
+
+#tryinclude pjsip-voice.conf
