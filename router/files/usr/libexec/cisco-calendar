@@ -1,0 +1,127 @@
+#!/bin/sh
+# OpenWrt-only public ICS acquisition. The URL never appears in argv or output.
+set -eu
+umask 077
+config=/etc/cisco/calendar.conf
+cache=/srv/cisco/calendar-feed
+ram=/tmp/cisco-calendar-data
+calendar=/srv/cisco/calendar
+option() { sed -n "s/^$1=//p" "$config" 2>/dev/null | head -n 1; }
+refresh=$(option refresh_seconds); refresh=${refresh:-3600}
+case "$refresh" in ''|*[!0-9]*) exit 2 ;; esac
+[ "$refresh" -ge 900 ] && [ "$refresh" -le 86400 ] || exit 2
+days=$(option lookahead_days); days=${days:-8}
+case "$days" in ''|*[!0-9]*) exit 2 ;; esac
+[ "$days" -ge 1 ] && [ "$days" -le 31 ] || exit 2
+zone=$(option display_timezone); zone=${zone:-UTC}
+case "$zone" in *[!A-Za-z0-9_+/-]*|'') exit 2 ;; esac
+
+refresh_feed() (
+    lock=/tmp/cisco-calendar.lock
+    if ! mkdir "$lock" 2>/dev/null; then
+        oldpid=$(cat "$lock/pid" 2>/dev/null || true)
+        case "$oldpid" in ''|*[!0-9]*) return 0 ;; esac
+        if kill -0 "$oldpid" 2>/dev/null; then return 0; fi
+        rm -f "$lock/pid"; rmdir "$lock" 2>/dev/null || return 0
+        mkdir "$lock" 2>/dev/null || return 0
+    fi
+    printf '%s\n' "$$" > "$lock/pid"
+    mkdir -p "$cache" "$ram"
+    chmod 755 "$cache"; chmod 700 "$ram"
+    work=$(mktemp -d /tmp/cisco-calendar.XXXXXX)
+    trap 'rm -rf "$work"; rm -f "$lock/pid"; rmdir "$lock" 2>/dev/null || true' EXIT
+    now=$(date -u +%s)
+    retry_until=$(cat "$cache/retry_after" 2>/dev/null || printf 0)
+    case "$retry_until" in ''|*[!0-9]*) retry_until=0 ;; esac
+    [ "$now" -ge "$retry_until" ] || exit 0
+    printf '%s\n' "$now" > "$cache/last_attempt.new"
+    mv "$cache/last_attempt.new" "$cache/last_attempt"
+    failure() {
+        printf '%s\n' "$1" > "$cache/health_status.new"
+        chmod 644 "$cache/health_status.new"
+        mv "$cache/health_status.new" "$cache/health_status"
+        logger -t cisco-calendar "update failed ($1); retaining previous calendar"
+        exit 1
+    }
+    tool="$ram/parser"
+    expected=$(cat /usr/share/cisco/calendar-tool.sha256)
+    if [ ! -x "$tool" ] || [ "$(sha256sum "$tool" | cut -d' ' -f1)" != "$expected" ]; then
+        gzip -dc /usr/share/cisco/calendar-tool.gz > "$work/parser" || failure tool_error
+        [ "$(sha256sum "$work/parser" | cut -d' ' -f1)" = "$expected" ] || failure tool_checksum
+        chmod 700 "$work/parser"; mv "$work/parser" "$tool"
+    fi
+    url=$(cat /etc/cisco/calendar-url)
+    case "$url" in webcal://*.icloud.com/published/*|https://*.icloud.com/published/*) ;; *) failure invalid_subscription ;; esac
+    case "$url" in *'"'*|*'\'*|*' '*|*'
+'*) failure invalid_subscription ;; esac
+    printf 'url = "https://%s"\n' "${url#*://}" > "$work/request.conf"
+    set -- --config "$work/request.conf" --proto =https --proto-redir =https \
+        --location --fail --silent --connect-timeout 8 --max-time 25 \
+        --max-filesize 2097152 --etag-save "$work/etag" --dump-header "$work/headers"
+    if [ -r "$ram/feed.ics" ] && [ -s "$cache/etag" ]; then
+        set -- "$@" --etag-compare "$cache/etag"
+    fi
+    if curl "$@" --output "$work/feed.ics" --write-out '%{http_code}' > "$work/http" 2>"$work/error"; then
+        code=$(cat "$work/http")
+    else
+        code=$(cat "$work/http")
+        case "$code" in
+            401|403|404|410) failure subscription_unavailable ;;
+            429)
+                retry=$(awk 'tolower($1)=="retry-after:" { $1=""; sub(/^ /,""); gsub(/\r/,""); print; exit }' "$work/headers" 2>/dev/null || true)
+                case "$retry" in
+                    ''|*[!0-9]*)
+                        retry_epoch=$(date -u -D '%a, %d %b %Y %H:%M:%S GMT' -d "$retry" +%s 2>/dev/null || true)
+                        if [ -n "$retry_epoch" ]; then retry=$((retry_epoch-now)); else retry=$refresh; fi ;;
+                esac
+                [ "$retry" -ge 900 ] || retry=900
+                [ "$retry" -le 604800 ] || retry=604800
+                printf '%s\n' "$((now+retry))" > "$cache/retry_after.new"
+                mv "$cache/retry_after.new" "$cache/retry_after"
+                failure rate_limited ;;
+            *) failure network_error ;;
+        esac
+    fi
+    case "$code" in
+        200) feed="$work/feed.ics" ;;
+        304) [ -r "$ram/feed.ics" ] || failure missing_cached_feed; feed="$ram/feed.ics" ;;
+        *) failure upstream_error ;;
+    esac
+    # The parser exits after each update. Bound CPU even for a hostile RRULE;
+    # GOMEMLIMIT is a Go runtime soft memory target, not a virtual-address cap.
+    if (ulimit -t 15; GOMEMLIMIT=48MiB "$tool" --input "$feed" --output "$work/pages" \
+            --days "$days" --timezone "$zone" \
+            --phone-url "http://192.0.2.1:8089/cgi-bin/phone" > "$work/report" 2>"$work/parser-error"); then :
+    else failure parse_error; fi
+    printf '%s\n' "$((refresh * 2))" > "$work/pages/max_age"
+    printf '%s\n' "$((refresh * 2))" > "$work/pages/reminder_max_age"
+    generation="$cache/g-$now-$$"
+    mv "$work/pages" "$generation"
+    chmod 755 "$generation"
+    chmod 644 "$generation/"*
+    if [ -d "$calendar" ] && [ ! -L "$calendar" ]; then
+        mkdir -p /root/cisco-backups
+        mv "$calendar" "/root/cisco-backups/calendar-mac-$now-$$"
+    fi
+    ln -s "$generation" "$calendar.link.$$"
+    mv -Tf "$calendar.link.$$" "$calendar"
+    if [ "$code" = 200 ]; then cp "$feed" "$ram/feed.ics.new"; mv "$ram/feed.ics.new" "$ram/feed.ics"; fi
+    if [ -s "$work/etag" ]; then mv "$work/etag" "$cache/etag"; fi
+    printf '%s\n' "$now" > "$cache/last_success.new"; mv "$cache/last_success.new" "$cache/last_success"
+    printf 'ok\n' > "$cache/health_status.new"; chmod 644 "$cache/health_status.new"; mv "$cache/health_status.new" "$cache/health_status"
+    rm -f "$cache/retry_after"
+    # Retain one previous complete generation for rollback.
+    for old in $(ls -dt "$cache"/g-* 2>/dev/null | awk 'NR > 2'); do
+        [ "$old" != "$generation" ] && rm -rf "$old"
+    done
+    printf 'Calendar updated: '; cat "$work/report"
+)
+
+case "${1:-refresh}" in
+    refresh) refresh_feed ;;
+    run) while :; do refresh_feed || true; sleep "$refresh"; done ;;
+    status)
+        printf 'source=public-ics\nrefresh_seconds=%s\n' "$refresh"
+        for key in health_status last_attempt last_success; do printf '%s=' "$key"; cat "$cache/$key" 2>/dev/null || printf 'unknown\n'; done ;;
+    *) exit 2 ;;
+esac

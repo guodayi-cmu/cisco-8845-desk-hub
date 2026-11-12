@@ -21,4 +21,7 @@ The optional `mac/status_bridge.py` publishes desktop status over SSH.
 
 The bundled profile uses plain SIP and TFTP on a trusted LAN.
 
+Build the router calendar parser and configure a public iCloud calendar
+using the [feed guide](docs/feeds.md).
+
 Available under the [MIT License](LICENSE).
