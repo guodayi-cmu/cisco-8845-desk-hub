@@ -1,43 +1,55 @@
 # Cisco 8845 Desk Hub
 
-Run a Cisco 8845 Enterprise SIP desk phone on OpenWrt and Asterisk. The phone renders native XML menus, and the same router serves a browser dashboard for calls, messages, weather, and calendars.
+Use the Cisco 8845 as a LAN phone, a text inbox, and a desk calendar. OpenWrt serves the phone's native XML menus and a browser dashboard. Asterisk handles calls and SIP messages. An optional Mac receiver lets you dial Codex Voice from the handset.
 
-| Extension | Purpose |
+The reference setup used a CP-8845 with Enterprise SIP 14.3(1), OpenWrt 24.10, and Asterisk 20. Start with a phone that can already accept local Enterprise SIP provisioning. Use a trusted LAN or isolated voice VLAN.
+
+## Quick start
+
+1. Install the router packages and check the LAN interface. [OpenWrt setup](docs/openwrt.md#before-you-start)
+2. Generate a private bundle on your computer with Python 3.11 or later. Replace the sample addresses and MAC with your own. Choose a new output directory.
+
+   ```sh
+   python3 router/build_bundle.py \
+     --lan-ip 10.70.0.1 --lan-network 10.70.0.0/24 \
+     --phone-mac 02:00:00:00:00:20 --phone-ip 10.70.0.20 \
+     --service-keys --output build/desk-hub
+   ```
+
+3. Transfer the bundle, review the DHCP reservation, and start the services. [Install and verify](docs/openwrt.md#install-the-bundle)
+4. Dial **600** and speak. Hang up and dial **601** for a five-second tone. Open **Applications → Desk Hub** and visit `http://10.70.0.1:8089/` using your router's address.
+
+**Keep the bundle private.** Every build generates new SIP passwords for all three extensions and a new Asterisk Manager secret. Installing a new bundle rotates the credentials. Keep the matching `extensions.json` for your softphones. [Updating an installation](docs/openwrt.md#updates-and-recovery)
+
+## What you can use
+
+| Feature | How to use it |
 | --- | --- |
-| 1001 | Cisco 8845 |
-| 1002, 1003 | Desktop and mobile SIP clients, such as Linphone |
-| 600 | Audio echo test |
-| 601 | Five-second tone |
-| 7001 | Optional Codex Voice receiver on a Mac |
+| Calls and video | Dial `1001` for the desk phone or `1002` and `1003` for softphones. H.264 video requires compatible endpoints. |
+| Text messaging | Press **Messages** for the inbox. Opening an incoming message marks it read. The lamp tracks unread messages. |
+| Line keys | With `--service-keys`, buttons 2–5 open Weather, Calendar, Mac status, and Messages. Without it, buttons 2–4 dial `600`, `1002`, and `601`. |
+| Weather and calendar | Configure either feed on the router. Both can update while the Mac is asleep. [Feed setup](docs/feeds.md) |
+| Calendar reminders | Enable reminders from **More → Calendar reminders** or the dashboard. [Timing and quiet hours](docs/feeds.md#reminders) |
+| Mac status and controls | Run the optional status publisher. Controls require a separate opt-in. [Mac helper](docs/openwrt.md#optional-mac-helper) |
+| Codex Voice | Add `--voice-ip` to the bundle and run the Mac receiver. Dial `7001` from `1001`. [Voice setup](voice/README.md) |
 
-The native Messages key opens a SIP text inbox and the message indicator reflects unread messages. The four left keys can open weather, calendar, Mac status, and messages. OpenWrt runs the calendar and weather jobs. The optional voice bridge uses Codex's native voice session. Closing a call or its listening window leaves accepted tasks running on the Mac.
+The phone uses a two-minute backlight timeout. Press a key to wake it. The line screen stays as the default home screen. [Troubleshooting](docs/troubleshooting.md)
 
-The original hardware setup used a Cisco CP-8845 with Enterprise SIP 14.3(1), OpenWrt 24.10, and Asterisk 20. Start with an already provisionable Enterprise phone and use a dedicated, trusted LAN or voice VLAN. See [OpenWrt setup](docs/openwrt.md), [calendar and weather](docs/feeds.md), and [Codex Voice](voice/README.md).
+## Network boundaries
 
-## Generate a bundle
-
-Use Python 3.11 or later on your computer. Substitute your router address, subnet, and the phone's MAC and reserved IP for the sample values.
-
-```sh
-python3 router/build_bundle.py \
-  --lan-ip 10.70.0.1 --lan-network 10.70.0.0/24 \
-  --phone-mac 02:00:00:00:00:20 --phone-ip 10.70.0.20 \
-  --service-keys --output build/desk-hub
-```
-
-Open `http://ROUTER_IP:8089/` after following the setup guide. On the phone, open **Applications → Desk Hub** or use the configured line keys.
-
-The generated bundle contains unique SIP credentials and device configuration. Keep it private. The dashboard and TFTP service are intended for a trusted LAN. They use plain HTTP and TFTP, and base calls use SIP/RTP without encryption. Keep these ports off the public internet.
+The local setup uses plain SIP, RTP, HTTP, and TFTP. Anyone with access to the provisioning files can read the phone credentials. The dashboard exposes messages and calendar data to LAN clients. Keep these services off the public internet. Restrict access to the optional voice receiver to the PBX.
 
 ## Development
+
+Run the offline checks from the repository root. The calendar module requires Go 1.26.1 or later.
 
 ```sh
 python3 -m unittest discover -s router/tests
 (cd router/calendar-feed && go test ./...)
 ```
 
-For the voice unit tests, install [the voice dependencies](voice/README.md), then run `python -m unittest discover -s voice/tests`. The automated tests do not place a handset call.
+After installing the [voice dependencies](voice/README.md#prepare-the-mac), run `.venv/bin/python -m unittest discover -s voice/tests`. These checks use local fixtures. Use the [handset checks](docs/openwrt.md#verify-the-phone) for live calls and messaging.
 
 ## License
 
-Original project code is available under the [MIT License](LICENSE). See [third-party notices](THIRD_PARTY_NOTICES.md) for the bundled MIT components. Obtain Cisco firmware, endpoint locale files, and other runtime dependencies from their distributors.
+The project uses the [MIT License](LICENSE). See [third-party notices](THIRD_PARTY_NOTICES.md) for bundled components. Obtain Cisco firmware and language resources separately from their distributor.
