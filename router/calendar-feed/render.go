@@ -7,12 +7,18 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
 )
 
+// Titles and prompts stay within the 31-byte native limit, menu rows within 63.
+const titleLimit = 31
+const rowLimit = 63
+
 func escaped(s string) string { var b bytes.Buffer; xml.EscapeText(&b, []byte(s)); return b.String() }
+
 func short(s string, limit int) string {
 	s = strings.Join(strings.Fields(s), " ")
 	if len(s) <= limit {
@@ -24,108 +30,167 @@ func short(s string, limit int) string {
 	}
 	return s + "…"
 }
-func keys(baseURL, page string, selectable bool) string {
-	first, action := "Refresh", baseURL+"?page="+page
-	if selectable {
-		first, action = "Open", "SoftKey:Select"
+
+// clip bounds a byte length without touching the spacing inside the label.
+func clip(s string, limit int) string {
+	if len(s) <= limit {
+		return s
 	}
-	parent := "calendar"
-	if page == "calendar" {
-		parent = "menu"
+	s = s[:limit-3]
+	for !utf8.ValidString(s) {
+		s = s[:len(s)-1]
 	}
+	return s + "…"
+}
+
+// rowLabel keeps the two-space separator between the time and the title and
+// spends the remaining byte budget on the title.
+func rowLabel(prefix, title string) string {
+	room := rowLimit - len(prefix) - 2
+	if room < 12 {
+		room = 12
+	}
+	return prefix + "  " + short(title, room)
+}
+
+type key struct{ name, url, position string }
+
+func keys(items ...key) string {
 	out := ""
-	for _, k := range [][3]string{{first, action, "1"}, {"Today", baseURL + "?page=calendar-today", "2"}, {"Home", baseURL + "?page=menu", "3"}, {"Back", baseURL + "?page=" + parent, "4"}} {
-		out += "<SoftKeyItem><Name>" + k[0] + "</Name><URL>" + escaped(k[1]) + "</URL><Position>" + k[2] + "</Position></SoftKeyItem>"
+	for _, k := range items {
+		out += "<SoftKeyItem><Name>" + escaped(k.name) + "</Name><URL>" + escaped(k.url) + "</URL><Position>" + k.position + "</Position></SoftKeyItem>"
 	}
 	return out
 }
-func textPage(baseURL, title, prompt, body, page string) string {
-	return "<?xml version=\"1.0\" encoding=\"UTF-8\"?><CiscoIPPhoneText><Title>" + escaped(short(title, 31)) + "</Title><Prompt>" + escaped(short(prompt, 31)) + "</Prompt><Text>" + escaped(body) + "</Text>" + keys(baseURL, page, false) + "</CiscoIPPhoneText>\n"
+
+type row struct {
+	label string
+	url   string
+	icon  int
 }
-func eventWhen(e Event, zone *time.Location) string {
-	a, b := time.Unix(e.StartEpoch, 0).In(zone), time.Unix(e.EndEpoch, 0).In(zone)
+
+func menuPage(iconBase, title, prompt string, rows []row, icons []string, ks ...key) string {
+	out := "<?xml version=\"1.0\" encoding=\"UTF-8\"?><CiscoIPPhoneIconFileMenu><Title>" +
+		escaped(short(title, titleLimit)) + "</Title><Prompt>" + escaped(short(prompt, titleLimit)) + "</Prompt>"
+	for _, r := range rows {
+		out += fmt.Sprintf("<MenuItem><Name>%s</Name><URL>%s</URL><IconIndex>%d</IconIndex></MenuItem>",
+			escaped(clip(r.label, rowLimit)), escaped(r.url), r.icon)
+	}
+	for i, name := range icons {
+		out += fmt.Sprintf("<IconItem><Index>%d</Index><URL>%s%s.png</URL></IconItem>", i, iconBase, name)
+	}
+	return out + keys(ks...) + "</CiscoIPPhoneIconFileMenu>\n"
+}
+
+func textPage(title, prompt, body string, ks ...key) string {
+	return "<?xml version=\"1.0\" encoding=\"UTF-8\"?><CiscoIPPhoneText><Title>" + escaped(short(title, titleLimit)) +
+		"</Title><Prompt>" + escaped(short(prompt, titleLimit)) + "</Prompt><Text>" + escaped(body) + "</Text>" +
+		keys(ks...) + "</CiscoIPPhoneText>\n"
+}
+
+func startOfDay(t time.Time) time.Time {
+	return time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, t.Location())
+}
+
+func dayLabel(day time.Time) string { return day.Format("01/02 Mon") }
+
+// whenLabel is the row prefix: today and tomorrow get a word, later days a date.
+func whenLabel(e Event, now time.Time, zone *time.Location) string {
+	start := time.Unix(e.StartEpoch, 0).In(zone)
+	today := startOfDay(now)
+	clock := start.Format("15:04")
+	if e.AllDay {
+		clock = "All day"
+	}
+	switch {
+	case !start.Before(today) && start.Before(today.AddDate(0, 0, 1)):
+		return "Today " + clock
+	case !start.Before(today.AddDate(0, 0, 1)) && start.Before(today.AddDate(0, 0, 2)):
+		return "Tomorrow " + clock
+	default:
+		return dayLabel(start) + " " + clock
+	}
+}
+
+func spanOf(e Event, zone *time.Location) string {
 	if e.AllDay {
 		return "All day"
 	}
+	a, b := time.Unix(e.StartEpoch, 0).In(zone), time.Unix(e.EndEpoch, 0).In(zone)
 	if a.Format("20060102") == b.Format("20060102") {
 		return a.Format("15:04") + "–" + b.Format("15:04")
 	}
 	return a.Format("01/02 15:04") + "–" + b.Format("01/02 15:04")
 }
-func dayEvents(events []Event, day time.Time) []Event {
-	out := []Event{}
-	for _, e := range events {
-		if overlaps(e, day, day.AddDate(0, 0, 1)) {
-			out = append(out, e)
-		}
+
+// Timed events carry a clock, all-day events a calendar.
+func rowIcon(e Event) int {
+	if e.AllDay {
+		return 1
 	}
-	return out
+	return 0
 }
+
+func countLabel(n int) string {
+	if n == 0 {
+		return "No events"
+	}
+	if n == 1 {
+		return "1 event"
+	}
+	return fmt.Sprintf("%d events", n)
+}
+
+// render writes one list of every event that has not ended yet plus one detail
+// page per event. Nothing is dropped and nothing is capped: the phone scrolls.
 func render(snapshot Snapshot, out string, now time.Time, zone *time.Location, baseURL string) error {
 	if err := os.MkdirAll(out, 0755); err != nil {
 		return err
 	}
-	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, zone)
-	tomorrow := today.AddDate(0, 0, 1)
-	todayList, tomorrowList := dayEvents(snapshot.Events, today), dayEvents(snapshot.Events, tomorrow)
-	visible := todayList
-	if len(visible) == 0 {
-		for _, e := range snapshot.Events {
-			if e.EndEpoch >= now.Unix() {
-				visible = append(visible, e)
-				if len(visible) == 5 {
-					break
-				}
-			}
-		}
-	}
-	if len(visible) > 20 {
-		visible = visible[:20]
-	}
+	iconBase := strings.TrimSuffix(baseURL, "/cgi-bin/phone") + "/phone-icons/graphite/"
+	events := append([]Event{}, snapshot.Events...)
+	sort.SliceStable(events, func(i, j int) bool { return events[i].StartEpoch < events[j].StartEpoch })
+
+	page := func(name string) string { return baseURL + "?page=" + name }
 	files := map[string]string{}
-	for n, day := range []time.Time{today, tomorrow} {
-		label, page, filename := "Today", "calendar-today", "today.xml"
-		if n == 1 {
-			label, page, filename = "Tomorrow", "calendar-tomorrow", "tomorrow.xml"
-		}
-		lines := []string{}
-		for _, e := range dayEvents(snapshot.Events, day) {
-			lines = append(lines, eventWhen(e, zone)+"  "+e.Title)
-		}
-		if len(lines) == 0 {
-			lines = append(lines, "No events.")
-		}
-		files[filename] = textPage(baseURL, label+" "+day.Format("01/02"), "iCloud Calendar", strings.Join(lines, "\n"), page)
-	}
-	home := "<?xml version=\"1.0\" encoding=\"UTF-8\"?><CiscoIPPhoneIconFileMenu><Title>Calendar</Title><Prompt>" + escaped(short(now.Format("15:04")+" updated on router", 31)) + "</Prompt>"
-	add := func(label, url string, icon int) {
-		home += fmt.Sprintf("<MenuItem><Name>%s</Name><URL>%s</URL><IconIndex>%d</IconIndex></MenuItem>", escaped(short(label, 63)), escaped(url), icon)
-	}
-	for i, e := range visible {
-		stamp := time.Unix(e.StartEpoch, 0).In(zone).Format("01/02 15:04")
-		if len(todayList) > 0 {
-			stamp = eventWhen(e, zone)
-		}
-		add(stamp+"  "+e.Title, fmt.Sprintf("%s?page=calendar-event-%d", baseURL, i), 0)
-		body := e.Title + "\n" + eventWhen(e, zone) + "\nCalendar: " + e.Calendar
+
+	// Detail pages use the event's index in this generation, so a list row can
+	// link to them without a second lookup.
+	for i, e := range events {
+		start := time.Unix(e.StartEpoch, 0).In(zone)
+		body := "Time: " + spanOf(e, zone) + "\nCalendar: " + e.Calendar
 		if e.Location != "" {
-			body += "\nLocation: " + e.Location
+			body += "\nLocation: " + short(e.Location, rowLimit)
 		}
-		files[fmt.Sprintf("event-%d.xml", i)] = textPage(baseURL, "Event details", time.Unix(e.StartEpoch, 0).In(zone).Format("01/02 15:04"), body, fmt.Sprintf("calendar-event-%d", i))
+		files[fmt.Sprintf("event-%d.xml", i)] = textPage(e.Title, dayLabel(start), body,
+			key{"Refresh", page(fmt.Sprintf("calendar-event-%d", i)), "1"},
+			key{"Home", page("menu"), "3"},
+			key{"Back", page("calendar"), "4"})
 	}
-	if len(visible) == 0 {
-		add("No upcoming events", baseURL+"?page=calendar-today", 0)
+
+	rows := []row{}
+	for i, e := range events {
+		if e.EndEpoch < now.Unix() {
+			continue
+		}
+		rows = append(rows, row{rowLabel(whenLabel(e, now, zone), e.Title),
+			page(fmt.Sprintf("calendar-event-%d", i)), rowIcon(e)})
 	}
-	add(fmt.Sprintf("Tomorrow: %d events", len(tomorrowList)), baseURL+"?page=calendar-tomorrow", 0)
-	add("Calendar reminders", baseURL+"?page=reminders", 1)
-	for i, name := range []string{"calendar", "bell"} {
-		home += fmt.Sprintf("<IconItem><Index>%d</Index><URL>%s/phone-icons/graphite/%s.png</URL></IconItem>", i, escaped(strings.TrimSuffix(baseURL, "/cgi-bin/phone")), name)
+	upcoming := len(rows)
+	if upcoming == 0 {
+		rows = append(rows, row{"No upcoming events", page("calendar"), 1})
 	}
-	files["home.xml"] = home + keys(baseURL, "calendar", true) + "</CiscoIPPhoneIconFileMenu>\n"
+	files["home.xml"] = menuPage(iconBase, "Calendar", "Upcoming · "+countLabel(upcoming), rows,
+		[]string{"clock", "calendar"},
+		key{"Open", "SoftKey:Select", "1"},
+		key{"Reminders", page("reminders"), "2"},
+		key{"Home", page("menu"), "3"},
+		key{"Back", page("menu"), "4"})
+
 	summary := "No upcoming events"
-	for _, e := range snapshot.Events {
-		if e.StartEpoch >= now.Unix() {
-			summary = short(time.Unix(e.StartEpoch, 0).In(zone).Format("01/02 15:04")+"  "+e.Title, 63)
+	for _, e := range events {
+		if e.EndEpoch >= now.Unix() {
+			summary = rowLabel(time.Unix(e.StartEpoch, 0).In(zone).Format("01/02 15:04"), e.Title)
 			break
 		}
 	}

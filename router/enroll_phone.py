@@ -72,8 +72,8 @@ def profile(password, server, *, service_keys=False, inbox=False,
                   "messageWaitingLampPolicy": 3, "ringSettingIdle": 4, "ringSettingActive": 5,
                   "maxNumCalls": 2, "busyTrigger": 2})
     if service_keys:
-        shortcuts = (("Weather", "weather"), ("Calendar", "calendar"),
-                     ("Mac status", "mac"), ("Messages", "messages"))
+        shortcuts = (("Calendar", "calendar"), ("Messages", "messages"),
+                     ("Weather", "weather"), ("Mac status", "mac"))
         for button, (label, page) in enumerate(shortcuts, 2):
             fields(element(lines, "line", button=str(button)), {
                 "featureID": 20, "featureLabel": label, "serviceURI": f"{base}?page={page}",

@@ -34,7 +34,7 @@ Start with the [quick start command](../README.md#quick-start). Add the options 
 | Option | Effect |
 | --- | --- |
 | `--lan-interface` | Select the router's LAN interface. The default is `br-lan`. |
-| `--service-keys` | Assign four left keys to XML services instead of speed dials. |
+| `--service-keys` | Assign the four left keys to Calendar, Messages, Weather, and Mac status instead of speed dials. |
 | `--timezone` | Set the IANA zone for the dashboard, feeds and reminders. The default is UTC. |
 | `--cisco-timezone` | Set the corresponding Cisco zone label for the phone clock. The default is `Coordinated Universal Time`. |
 | `--phone-locale` | Select `en_US`, `zh_CN` or `zh_TW` for firmware controls. |

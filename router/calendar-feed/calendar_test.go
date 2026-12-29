@@ -63,8 +63,14 @@ func TestAllDayCrossDayAndExclusiveEnd(t *testing.T) {
 	got := parseFixture(t, event("UID:all-day\nDTSTART;VALUE=DATE:20261111\nDTEND;VALUE=DATE:20261114\nSUMMARY:Overnight event\n"))
 	zone, _ := time.LoadLocation("UTC")
 	today := time.Date(2026, 11, 12, 0, 0, 0, 0, zone)
-	if len(got) != 1 || !got[0].AllDay || len(dayEvents(got, today)) != 1 || len(dayEvents(got, today.AddDate(0, 0, 2))) != 0 {
+	if len(got) != 1 || !got[0].AllDay {
 		t.Fatal(got)
+	}
+	if !overlaps(got[0], today, today.AddDate(0, 0, 1)) {
+		t.Fatal("the all-day event must cover today")
+	}
+	if overlaps(got[0], today.AddDate(0, 0, 2), today.AddDate(0, 0, 3)) {
+		t.Fatal("the exclusive end date must not cover the following day")
 	}
 }
 func TestUnknownTimezoneAndFutureRangeAreRejected(t *testing.T) {
@@ -95,7 +101,7 @@ func TestRenderedXMLAndByteLimits(t *testing.T) {
 		t.Fatal(err)
 	}
 	files, _ := filepath.Glob(filepath.Join(folder, "*.xml"))
-	if len(files) < 4 {
+	if len(files) < 2 {
 		t.Fatal("missing pages")
 	}
 	for _, path := range files {

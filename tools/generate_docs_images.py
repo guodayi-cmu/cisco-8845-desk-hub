@@ -50,6 +50,19 @@ DTEND:20261018T160000Z
 SUMMARY:Weekly sync
 LOCATION:Online
 END:VEVENT
+BEGIN:VEVENT
+UID:demo-pairing@example.invalid
+DTSTART:20261019T090000Z
+DTEND:20261019T094500Z
+SUMMARY:Pairing session
+LOCATION:Room B
+END:VEVENT
+BEGIN:VEVENT
+UID:demo-offsite@example.invalid
+DTSTART;VALUE=DATE:20261020
+DTEND;VALUE=DATE:20261021
+SUMMARY:Team offsite
+END:VEVENT
 END:VCALENDAR
 """
 
@@ -99,35 +112,15 @@ def rrect(draw, box, fill=None, outline=None, radius=12, width=1):
     draw.rounded_rectangle(box, radius=radius, fill=fill, outline=outline, width=width)
 
 
-def icon(draw, kind, x, y, size=20, color=None):
-    color = color or S["accent"]
-    w = max(1, int(size * 0.1))
-    s = size / 22.0
-    def p(a, b):
-        return (x + a * s, y + b * s)
-    if kind == "calendar":
-        draw.rectangle((p(2, 4), p(20, 20)), outline=color, width=w)
-        draw.line((p(2, 9), p(20, 9)), fill=color, width=w)
-        draw.line((p(6, 2), p(6, 6)), fill=color, width=w)
-        draw.line((p(16, 2), p(16, 6)), fill=color, width=w)
-    elif kind == "weather":
-        draw.arc((p(7, 8), p(22, 23)), 170, 350, fill=color, width=w + 1)
-        draw.line((p(4, 19), p(19, 19)), fill=color, width=w + 1)
-    elif kind == "mac":
-        draw.rectangle((p(2, 3), p(20, 15)), outline=color, width=w)
-        draw.line((p(11, 15), p(11, 19)), fill=color, width=w)
-        draw.line((p(6, 19), p(16, 19)), fill=color, width=w)
-    elif kind == "mail":
-        draw.rectangle((p(2, 5), p(20, 17)), outline=color, width=w)
-        draw.line((p(2, 6), p(11, 12), p(20, 6)), fill=color, width=w)
-    elif kind == "bell":
-        draw.arc((p(4, 4), p(18, 18)), 180, 360, fill=color, width=w)
-        draw.line((p(4, 11), p(3, 17), p(19, 17), p(18, 11)), fill=color, width=w)
-    elif kind == "people":
-        draw.ellipse((p(6, 3), p(16, 13)), outline=color, width=w)
-        draw.arc((p(3, 11), p(19, 24)), 180, 360, fill=color, width=w)
-    else:
-        draw.ellipse((p(8, 8), p(14, 14)), fill=color)
+ICON_DIR = ROOT / "router/files/srv/cisco/www/phone-icons/graphite"
+
+
+def load_icon(name, size):
+    """The real row icon from the repository, so the pictures show what ships."""
+    path = ICON_DIR / f"{name}.png"
+    if not path.is_file():
+        return None
+    return Image.open(path).convert("RGBA").resize((size, size), Image.Resampling.LANCZOS)
 
 
 def build_environment(work):
@@ -151,11 +144,12 @@ def build_environment(work):
     (state / "status" / "weather-summary").write_text("21°C  Partly cloudy\n")
     (state / "status" / "weather.txt").write_text(
         "21°C  Partly cloudy\nFeels 21°C  |  Humidity 54%  |  Wind 12 km/h\n\n"
-        "10-18  Low 14°  High 22°C  Precip 10%\n"
-        "10-19  Low 13°  High 20°C  Precip 20%\n"
-        "10-20  Low 12°  High 21°C  Precip 0%\n\n"
+        "10-18  Clear  Low 14°  High 22°C  Precip 10%\n"
+        "10-19  Rain  Low 13°  High 20°C  Precip 20%\n"
+        "10-20  Snow  Low 12°  High 21°C  Precip 0%\n\n"
         "Open-Meteo | Updated 10:20\n"
     )
+    (state / "status" / "weather-icons").write_text("partly\nsun\nrain\nsnow\n")
     (state / "status" / "weather_epoch").write_text(f"{now}\n")
     (state / "status" / "mac_epoch").write_text(f"{now}\n")
     (state / "status" / "mac.txt").write_text(
@@ -216,23 +210,26 @@ def draw_screen(xml_root):
             y += 34
     else:
         items = xml_root.findall("MenuItem")
+        icons = {item.findtext("Index"): (item.findtext("URL") or "").rsplit("/", 1)[-1].removesuffix(".png")
+                 for item in xml_root.findall("IconItem")}
         start_y = 112 if prompt else 96
-        row_h = min(64, max(50, (350 - start_y) // max(1, min(4, len(items))))) if items else 56
-        for i, item in enumerate(items[:5]):
+        visible = items[:5]
+        row_h = min(64, max(46, (410 - start_y) // max(1, len(visible))))
+        for i, item in enumerate(visible):
             top = start_y + i * row_h
             cy = top + (row_h - 6) // 2
             if i == 0:
                 draw.rectangle((62, top, 738, top + row_h - 6), fill=S["sel"])
-            icon_name = {"0": "calendar", "1": "weather", "2": "mac", "3": "mail"}.get(item.findtext("IconIndex") or "", "people")
             text(draw, (92, cy), item.findtext("Name") or "", 23, S["ink"], anchor="lm")
-            icon(draw, icon_name, 696, cy - 10, 20)
+            glyph = load_icon(icons.get(item.findtext("IconIndex") or "", ""), 44)
+            if glyph is not None:
+                img.paste(glyph, (688, cy - 22), glyph)
     draw.rectangle((0, 426, 800, 480), fill="#eef3f2")
     for key in sorted(xml_root.findall("SoftKeyItem"), key=lambda k: int(k.findtext("Position") or 0))[:4]:
         pos = int(key.findtext("Position") or 1)
         text(draw, (pos * 200 - 100, 453), key.findtext("Name"), 21, S["ink"], anchor="mm")
     draw.rectangle((0, 0, 800, 64), fill=S["paper"])
-    shown_title = "10:20 · Desk Hub" if title.endswith("Desk Hub") else title
-    text(draw, (400, 35), shown_title, 26, S["ink"], weight=520, anchor="mm")
+    text(draw, (400, 35), title, 26, S["ink"], weight=520, anchor="mm")
     return img
 
 
@@ -251,7 +248,7 @@ def draw_device(screen):
     fx, fy = 280, 110
     img.paste(screen.resize((720, 432), Image.Resampling.LANCZOS), (fx, fy))
     draw.rectangle((fx, fy, fx + 720, fy + 432), outline="#0e171b", width=3)
-    labels = ("1001", "Weather", "Calendar", "Mac", "Messages")
+    labels = ("1001", "Calendar", "Messages", "Weather", "Mac")
     for i, label in enumerate(labels):
         cy = fy + 38 + i * 88
         rrect(draw, (214, cy - 14, 250, cy + 14), fill="#29525f", outline="#6b8c98", radius=5)
@@ -292,7 +289,7 @@ def phone_montage(screens):
     text(draw, (56, 46), "Native menus on the 8845", 34, C["ink"], weight=600)
     text(draw, (56, 94), "Live XML generated from fictional sample state. The handset draws every menu itself.", 16, C["muted"])
     positions = ((48, 146), (732, 146), (48, 590), (732, 590))
-    labels = ("DESK HUB OVERVIEW", "CALENDAR", "WEATHER", "SIP TEXT INBOX")
+    labels = ("DESK HUB HOME", "UPCOMING EVENTS", "WEATHER", "SIP TEXT INBOX")
     for (label, screen), (x, y) in zip(zip(labels, screens), positions):
         rrect(draw, (x, y, x + 660, y + 420), fill="#20292d", outline="#3c4c52", radius=20, width=2)
         draw.rectangle((x + 20, y + 18, x + 640, y + 378), fill="#080b0b")
@@ -508,22 +505,55 @@ def voice_image():
     return img
 
 
+def page_animation(frames, path):
+    """A loop that walks the pages the way the soft keys do."""
+    images = []
+    for index, (label, screen) in enumerate(frames):
+        frame = Image.new("RGB", (800, 560), C["bg"])
+        frame.paste(screen, (0, 0))
+        draw = ImageDraw.Draw(frame)
+        draw.rectangle((0, 480, 800, 560), fill=C["surface"])
+        text(draw, (24, 520), label, 18, C["ink"], anchor="lm")
+        for step in range(len(frames)):
+            cx = 700 + step * 12
+            draw.ellipse((cx - 4, 516, cx + 4, 524), fill=C["acid"] if step == index else C["line_strong"])
+        images.append(frame.convert("P", palette=Image.Palette.ADAPTIVE))
+    images[0].save(path, save_all=True, append_images=images[1:], duration=1200, loop=0, optimize=True)
+
+
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="desk-hub-docs-") as tmp:
         env, cgi, cal = build_environment(tmp)
         home_xml = phone_query(env, cgi, "page=menu")
+        # The home prompt carries the wall clock, which would change the picture
+        # every day. Pin it to the same fictional moment as the calendar.
+        home_prompt = home_xml.find("Prompt")
+        if home_prompt is not None:
+            home_prompt.text = "10/18 Sun | 10:20"
         cal_xml = ET.fromstring((cal / "home.xml").read_text())
+        event_xml = ET.fromstring((cal / "event-0.xml").read_text())
         weather_xml = phone_query(env, cgi, "page=weather")
-        inbox_xml = phone_query(env, cgi, "page=messages-inbox")
+        detail_xml = phone_query(env, cgi, "page=weather-detail&day=0")
+        mac_xml = phone_query(env, cgi, "page=mac")
+        inbox_xml = phone_query(env, cgi, "page=messages")
         draw_device(draw_screen(home_xml)).save(OUT / "phone-desk-hub.png")
         phone_montage([
             draw_screen(home_xml), draw_screen(cal_xml), draw_screen(weather_xml), draw_screen(inbox_xml),
         ]).save(OUT / "phone-native-pages.png")
+        page_animation([
+            ("Home", draw_screen(home_xml)),
+            ("Upcoming events", draw_screen(cal_xml)),
+            ("Event detail", draw_screen(event_xml)),
+            ("Weather", draw_screen(weather_xml)),
+            ("Weather detail", draw_screen(detail_xml)),
+            ("Mac", draw_screen(mac_xml)),
+            ("Inbox", draw_screen(inbox_xml)),
+        ], OUT / "phone-pages.gif")
     dashboard_image().save(OUT / "dashboard-overview.png")
     architecture_image().save(OUT / "architecture.png")
     voice_image().save(OUT / "codex-voice-flow.png")
-    print(f"Generated 5 synthetic images in {OUT}")
+    print(f"Generated 6 synthetic images in {OUT}")
 
 
 if __name__ == "__main__":

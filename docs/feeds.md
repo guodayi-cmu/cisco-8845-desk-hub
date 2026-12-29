@@ -25,7 +25,7 @@ chmod 600 /etc/cisco/calendar-url
 /usr/libexec/cisco-calendar status
 ```
 
-The first fetch runs in the background. Check `health_status=ok` and `last_success` after it finishes. Open **Calendar** on the phone to see today's events or the next few upcoming events. Select an event for details. **Back** returns to the calendar.
+The first fetch runs in the background. Check `health_status=ok` and `last_success` after it finishes. Open **Calendar** on the phone to see one list of every event that has not ended yet. The renderer drops nothing and caps nothing, so a long week stays reachable by scrolling. Select an event for its detail page. **Back** returns to the calendar.
 
 The router stores the compressed parser in `/usr/share/cisco/` and checks its SHA-256 digest when unpacking it into RAM. The raw feed stays in `/tmp/cisco-calendar-data/`. Rendered pages and the JSON snapshot live under `/srv/cisco/calendar/`. A failed update preserves the last successful snapshot. An HTTP 304 response reuses the cached feed and recalculates the date window.
 
@@ -42,6 +42,8 @@ The default freshness window is two hours, twice the refresh interval. For a man
 ## Weather
 
 Add `--weather-location LAT LON` with your own coordinates. The generator writes `/etc/cisco/weather.conf`. The router sends the coordinates to Open-Meteo about every ten minutes and caches current conditions and a three-day forecast.
+
+The phone shows the current conditions and the next three days as four rows, each with the icon for its own condition. Select a row for the detail page with the feels-like temperature, humidity, wind, and update time. The home page uses the current condition icon for its weather row and falls back to a generic one when the reading is stale.
 
 The phone reloads the weather page every minute. The dashboard polls every 30 seconds. These refreshes read the cache. The dashboard flags readings older than 20 minutes as stale. The phone stops showing readings after 25 minutes.
 

@@ -16,7 +16,7 @@ curl -fsS --proto =https --connect-timeout 8 --max-time 20 --max-filesize 131072
     --get 'https://api.open-meteo.com/v1/forecast' \
     --data-urlencode "latitude=$latitude" --data-urlencode "longitude=$longitude" \
     --data-urlencode "timezone=$zone" --data-urlencode 'forecast_days=3' \
-    --data-urlencode 'current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m' \
+    --data-urlencode 'current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,is_day,wind_speed_10m' \
     --data-urlencode 'daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max' \
     -o "$tmp"
 temp=$(jsonfilter -i "$tmp" -e '@.current.temperature_2m')
@@ -24,6 +24,7 @@ feels=$(jsonfilter -i "$tmp" -e '@.current.apparent_temperature')
 humidity=$(jsonfilter -i "$tmp" -e '@.current.relative_humidity_2m')
 wind=$(jsonfilter -i "$tmp" -e '@.current.wind_speed_10m')
 code=$(jsonfilter -i "$tmp" -e '@.current.weather_code')
+is_day=$(jsonfilter -i "$tmp" -e '@.current.is_day' 2>/dev/null || printf '1')
 valid_at=$(jsonfilter -i "$tmp" -e '@.current.time')
 result_zone=$(jsonfilter -i "$tmp" -e '@.timezone')
 if [ -z "$result_zone" ] || [ -z "$temp" ] || [ -z "$valid_at" ]; then
@@ -33,15 +34,37 @@ fi
 fetched=$(TZ="$zone" date '+%s %H:%M')
 fetched_epoch=${fetched%% *}
 fetched_clock=${fetched#* }
-case "$code" in
-    0) condition='Clear' ;; 1|2) condition='Partly cloudy' ;; 3) condition='Overcast' ;;
-    45|48) condition='Fog' ;; 51|53|55) condition='Drizzle' ;;
-    56|57|66|67) condition='Freezing rain' ;; 61|63|65) condition='Rain' ;;
-    71|73|75|77) condition='Snow' ;; 80|81|82) condition='Showers' ;;
-    85|86) condition='Snow showers' ;; 95|96|99) condition='Thunderstorms' ;;
-    *) condition='Unknown conditions' ;;
-esac
+
+# One word and one icon name per WMO weather code.
+condition_word() {
+    case "$1" in
+        0) printf 'Clear' ;; 1|2) printf 'Partly cloudy' ;; 3) printf 'Overcast' ;;
+        45|48) printf 'Fog' ;; 51|53|55) printf 'Drizzle' ;;
+        56|57|66|67) printf 'Freezing rain' ;; 61|63|65) printf 'Rain' ;;
+        71|73|75|77) printf 'Snow' ;; 80|81|82) printf 'Showers' ;;
+        85|86) printf 'Snow showers' ;; 95|96|99) printf 'Thunderstorms' ;;
+        *) printf 'Unknown conditions' ;;
+    esac
+}
+condition_icon() {
+    case "$1" in
+        0) printf 'sun' ;; 1|2) printf 'partly' ;; 3) printf 'cloud' ;;
+        45|48) printf 'fog' ;; 51|53|55) printf 'drizzle' ;;
+        56|57|66|67) printf 'sleet' ;; 61|63|65|80|81|82) printf 'rain' ;;
+        71|73|75|77|85|86) printf 'snow' ;; 95|96|99) printf 'storm' ;;
+        *) printf 'cloud' ;;
+    esac
+}
+condition=$(condition_word "$code")
+now_icon=$(condition_icon "$code")
+if [ "$is_day" = 0 ]; then
+    case "$now_icon" in
+        sun) now_icon=moon ;;
+        partly) now_icon=cloud ;;
+    esac
+fi
 summary=$(printf '%.0f°C  %s' "$temp" "$condition")
+icon_lines="$now_icon"
 {
     printf '%s\nFeels %.0f°C  |  Humidity %s%%  |  Wind %.0f km/h\n\n' "$summary" "$feels" "$humidity" "$wind"
     index=0
@@ -51,15 +74,20 @@ summary=$(printf '%.0f°C  %s' "$temp" "$condition")
         high=$(jsonfilter -i "$tmp" -e "@.daily.temperature_2m_max[$index]")
         low=$(jsonfilter -i "$tmp" -e "@.daily.temperature_2m_min[$index]")
         rain=$(jsonfilter -i "$tmp" -e "@.daily.precipitation_probability_max[$index]")
-        printf '%s  Low %.0f°  High %.0f°C  Precip %s%%\n' "${day#????-}" "$low" "$high" "$rain"
+        day_code=$(jsonfilter -i "$tmp" -e "@.daily.weather_code[$index]" 2>/dev/null || true)
+        [ -n "$day_code" ] || day_code=3
+        printf '%s  %s  Low %.0f°  High %.0f°C  Precip %s%%\n' "${day#????-}" "$(condition_word "$day_code")" "$low" "$high" "$rain"
+        icon_lines="$icon_lines
+$(condition_icon "$day_code")"
         index=$((index + 1))
     done
     printf '\nOpen-Meteo | Updated %s\n' "$fetched_clock"
 } > "$status/weather.txt.new"
 printf '%s\n' "$summary" > "$status/weather-summary.new"
+printf '%s\n' "$icon_lines" > "$status/weather-icons.new"
 printf '%s\n' "$fetched_epoch" > "$status/weather_epoch.new"
 cp "$tmp" "$status/weather.json.new"
-for cache in weather.txt weather-summary weather.json weather_epoch; do
+for cache in weather.txt weather-summary weather-icons weather.json weather_epoch; do
     chmod 644 "$status/$cache.new"
     mv "$status/$cache.new" "$status/$cache"
 done

@@ -27,8 +27,9 @@ The reference setup used a CP-8845 with Enterprise SIP 14.3(1), OpenWrt 24.10, a
 | --- | --- |
 | Calls and video | Dial `1001` for the desk phone or `1002` and `1003` for softphones. H.264 video requires compatible endpoints. |
 | Text messaging | Press **Messages** for the inbox. Opening an incoming message marks it read. The lamp tracks unread messages. |
-| Line keys | With `--service-keys`, buttons 2–5 open Weather, Calendar, Mac status, and Messages. Without it, buttons 2–4 dial `600`, `1002`, and `601`. |
-| Weather and calendar | Configure either feed on the router. Both can update while the Mac is asleep. [Feed setup](docs/feeds.md) |
+| Line keys | With `--service-keys`, the four left keys open Calendar, Messages, Weather, and Mac status. Without it, buttons 2–4 dial `600`, `1002`, and `601`. The right-hand keys stay native session keys. |
+| Weather and calendar | Configure either feed on the router. Both can update while the Mac is asleep. The phone shows one list of upcoming events and a four-row forecast, and each row opens a detail page. [Feed setup](docs/feeds.md) |
+| Page icons | Every row carries the icon for its own content: a clock for timed events, a calendar for all-day events, and the current condition for each weather row. Rebuild the 22 icons with `python3 tools/build_icons.py`. |
 | Calendar reminders | Enable reminders from **More → Calendar reminders** or the dashboard. [Timing and quiet hours](docs/feeds.md#reminders) |
 | Mac status and controls | Run the optional status publisher. Controls require a separate opt-in. [Mac helper](docs/openwrt.md#optional-mac-helper) |
 | Codex Voice | Add `--voice-ip` to the bundle and run the Mac receiver. Dial `7001` from `1001`. [Voice setup](voice/README.md) |
@@ -42,6 +43,12 @@ The local setup uses plain SIP, RTP, HTTP, and TFTP. Anyone with access to the p
 ## Screens and architecture
 
 All images below use fictional data and reserved documentation addresses (`192.0.2.0/24`, `10.70.0.0/24`). Regenerate them locally with `python3 tools/generate_docs_images.py` (requires Pillow and Go).
+
+![Desk Hub on a CP-8845](docs/images/phone-desk-hub.png)
+
+The animation steps through the home page, the calendar list, an event, the forecast, a forecast detail, Mac status, and the inbox.
+
+![Desk Hub pages](docs/images/phone-pages.gif)
 
 | Browser dashboard | Native phone menus |
 | --- | --- |
