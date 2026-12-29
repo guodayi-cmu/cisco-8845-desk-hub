@@ -146,10 +146,10 @@ def build_environment(work):
         "21°C  Partly cloudy\nFeels 21°C  |  Humidity 54%  |  Wind 12 km/h\n\n"
         "10-18  Clear  Low 14°  High 22°C  Precip 10%\n"
         "10-19  Rain  Low 13°  High 20°C  Precip 20%\n"
-        "10-20  Snow  Low 12°  High 21°C  Precip 0%\n\n"
+        "10-20  Cloudy  Low 12°  High 19°C  Precip 30%\n\n"
         "Open-Meteo | Updated 10:20\n"
     )
-    (state / "status" / "weather-icons").write_text("partly\nsun\nrain\nsnow\n")
+    (state / "status" / "weather-icons").write_text("partly\nsun\nrain\ncloud\n")
     (state / "status" / "weather_epoch").write_text(f"{now}\n")
     (state / "status" / "mac_epoch").write_text(f"{now}\n")
     (state / "status" / "mac.txt").write_text(
@@ -386,7 +386,7 @@ def dashboard_image():
         text(draw, (x, 604), k, 9, "#486218")
         text(draw, (x, 622), v, 13, "#0a100a", mono=True)
     draw.line((split_x + 28, 644, 1346, 644), fill="#8cb832", width=1)
-    for col, (d, temp) in enumerate((("Today", "14° / 22°"), ("Tomorrow", "13° / 20°"), ("Next", "12° / 21°"))):
+    for col, (d, temp) in enumerate((("Today", "14° / 22°"), ("Tomorrow", "13° / 20°"), ("Next", "12° / 19°"))):
         x = split_x + 28 + col * 136
         text(draw, (x, 658), d, 11, "#0a100a", weight=600)
         text(draw, (x, 680), temp, 10, "#385010", mono=True)
