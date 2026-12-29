@@ -89,6 +89,10 @@ The installer enables Asterisk, `cisco-hub`, `cisco-console` and `cisco-tftp`. S
 
 2. Check for extension `1001` and dial `600`. Speak and listen for your echo. Hang up and dial `601` to hear a five-second tone followed by an automatic hangup.
 3. Open **Applications → Desk Hub**. Press **More → System status** to check the PBX and extensions. The browser dashboard is at `http://10.70.0.1:8089/` in this example.
+![Native phone menus](images/phone-native-pages.png)
+
+![Browser dashboard](images/dashboard-overview.png)
+
 4. Configure each softphone with the router's LAN IP, port `5060`, and its own extension as both username and authentication ID. Use the password from the matching `extensions.json`. Each extension permits one active contact.
 5. Send a SIP text from `1002` to `1001`. Check the lamp, open **Messages**, then read the message. The unread count should fall. Reply from the phone to the online softphone. [Troubleshooting](troubleshooting.md)
 

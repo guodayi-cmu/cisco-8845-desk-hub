@@ -34,6 +34,8 @@ The default window lasts ten minutes. `--seconds` accepts 60–3600. A normal wi
 
 ## Hang up and reconnect
 
+![Voice call and task lifecycle](../docs/images/codex-voice-flow.png)
+
 Hanging up closes the current Voice session. Ctrl-C or the window timeout also closes the receiver's link to the task service. Accepted tasks continue while the Mac and the local task service stay running. When you call again with the same workspace, the receiver resumes that workspace's saved phone conversation.
 
 The thread identifier lives under `~/Library/Application Support/Cisco Desk Hub/voice/` by default. The receiver also writes `events.jsonl` and a PJSIP log under each receiver run directory. Keep these files private because they can include call metadata and local identifiers.

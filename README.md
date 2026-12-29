@@ -39,6 +39,18 @@ The phone uses a two-minute backlight timeout. Press a key to wake it. The line 
 
 The local setup uses plain SIP, RTP, HTTP, and TFTP. Anyone with access to the provisioning files can read the phone credentials. The dashboard exposes messages and calendar data to LAN clients. Keep these services off the public internet. Restrict access to the optional voice receiver to the PBX.
 
+## Screens and architecture
+
+All images below use fictional data and reserved documentation addresses (`192.0.2.0/24`, `10.70.0.0/24`). Regenerate them locally with `python3 tools/generate_docs_images.py` (requires Pillow and Go).
+
+| Browser dashboard | Native phone menus |
+| --- | --- |
+| ![Browser dashboard](docs/images/dashboard-overview.png) | ![Native phone menus](docs/images/phone-native-pages.png) |
+
+![System architecture](docs/images/architecture.png)
+
+![Codex Voice call and hangup lifecycle](docs/images/codex-voice-flow.png)
+
 ## Development
 
 Run the offline checks from the repository root. The calendar module requires Go 1.26.1 or later.
