@@ -164,6 +164,9 @@ func render(snapshot Snapshot, out string, now time.Time, zone *time.Location, b
 		}
 		files[fmt.Sprintf("event-%d.xml", i)] = textPage(e.Title, dayLabel(start), body,
 			key{"Refresh", page(fmt.Sprintf("calendar-event-%d", i)), "1"},
+			// The side keys stop answering inside an application, so the free
+			// second slot leaves it in one press.
+			key{"Exit", "Init:Services", "2"},
 			key{"Home", page("menu"), "3"},
 			key{"Back", page("calendar"), "4"})
 	}

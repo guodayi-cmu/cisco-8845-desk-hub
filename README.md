@@ -27,7 +27,7 @@ The reference setup used a CP-8845 with Enterprise SIP 14.3(1), OpenWrt 24.10, a
 | --- | --- |
 | Calls and video | Dial `1001` for the desk phone or `1002` and `1003` for softphones. H.264 video requires compatible endpoints. |
 | Text messaging | Press **Messages** for the inbox. Opening an incoming message marks it read. The lamp tracks unread messages. |
-| Line keys | With `--service-keys`, the four left keys open Calendar, Messages, Weather, and Mac status. Without it, buttons 2–4 dial `600`, `1002`, and `601`. The right-hand keys stay native session keys. |
+| Line keys | With `--service-keys`, the four left keys open Calendar, Messages, Weather, and Mac status. Without it, buttons 2–4 dial `600`, `1002`, and `601`. The right-hand keys stay native session keys. All of them answer on the line screen only: inside Desk Hub the application holds the screen, so use the soft keys. Every page with a free slot offers **Exit**, and the others reach it through **Home** or **Back**. |
 | Weather and calendar | Configure either feed on the router. Both can update while the Mac is asleep. The phone shows one list of upcoming events and a four-row forecast, and each row opens a detail page. [Feed setup](docs/feeds.md) |
 | Page icons | Every row carries the icon for its own content: a clock for timed events, a calendar for all-day events, and the current condition for each weather row. Rebuild the 22 icons with `python3 tools/build_icons.py`. |
 | Calendar reminders | Enable reminders from **More → Calendar reminders** or the dashboard. [Timing and quiet hours](docs/feeds.md#reminders) |

@@ -252,7 +252,7 @@ class PhoneCgiTests(unittest.TestCase):
             "Load  0.42 / 8 cores",
         ])
         self.assertEqual(self.positions(root)["1"], "Open")
-        self.assertNotIn("2", self.positions(root))
+        self.assertEqual(self.positions(root)["2"], "Exit")
 
         (self.state_dir / "settings" / "mac_actions_enabled").touch()
         with_controls = self.run_page("page=mac")
@@ -329,15 +329,35 @@ class PhoneCgiTests(unittest.TestCase):
         self.assertIn("action=message-send&recipient=1003", root.findtext("URL"))
         self.assertEqual(self.keys(root)["Send"], "SoftKey:Submit")
 
-    def test_more_page_has_no_exit_row_and_only_home_exits(self):
+    def test_more_page_has_no_exit_row_and_every_page_offers_a_way_out(self):
         more = self.run_page("page=features")
         names = [item.findtext("Name") for item in more.findall("MenuItem")]
         self.assertEqual(names, ["Calendar reminders", "Extensions", "System status", "Help"])
         self.assertNotIn("Exit", names)
-        for query in ("page=features", "page=weather", "page=mac", "page=messages", "page=status", "page=help"):
+
+        self.write_status()
+        self.write_message("msg-1", "1003", "1001", "Meeting & coffee")
+        # The side keys do not answer inside an application, so a page with a
+        # free second slot returns to the line screen in one press.
+        for query in (
+            "page=features", "page=status", "page=help", "page=numbers", "page=reminders",
+            "page=mac-control", "page=message-new", "page=message-compose&recipient=1002",
+            "page=message-msg-1&box=inbox", "page=weather-detail&day=0", "page=mac",
+        ):
             with self.subTest(query=query):
-                urls = [item.findtext("URL") for item in self.run_page(query).findall("SoftKeyItem")]
-                self.assertNotIn("Init:Services", urls)
+                keys = self.run_page(query).findall("SoftKeyItem")
+                exit_key = next(key for key in keys if key.findtext("Position") == "2")
+                self.assertEqual(exit_key.findtext("Name"), "Exit")
+                self.assertEqual(exit_key.findtext("URL"), "Init:Services")
+
+        # Pages that use all four slots reach the line screen through the menu.
+        (self.state_dir / "settings" / "mac_actions_enabled").touch()
+        for query, key_name in (("page=weather", "Home"), ("page=mac", "Home"), ("page=messages", "Back")):
+            with self.subTest(query=query):
+                keys = self.run_page(query).findall("SoftKeyItem")
+                self.assertNotIn("Init:Services", [key.findtext("URL") for key in keys])
+                way_out = next(key for key in keys if key.findtext("Name") == key_name)
+                self.assertTrue(way_out.findtext("URL").endswith("page=menu"))
 
     def test_numbers_dials_and_has_one_back_key(self):
         root = self.run_page("page=numbers")

@@ -125,7 +125,8 @@ func TestOneListHoldsEveryOpenEvent(t *testing.T) {
 	if detail.Title != "Design review" || detail.Prompt != "11/12 Thu" {
 		t.Fatalf("detail page: %+v", detail)
 	}
-	if keyURL(detail, "4") != phoneURL+"?page=calendar" || keyURL(detail, "3") != phoneURL+"?page=menu" {
+	if keyURL(detail, "2") != "Init:Services" || keyURL(detail, "4") != phoneURL+"?page=calendar" ||
+		keyURL(detail, "3") != phoneURL+"?page=menu" {
 		t.Fatalf("detail keys: %+v", detail.Keys)
 	}
 	data, _ := os.ReadFile(filepath.Join(folder, "event-0.xml"))

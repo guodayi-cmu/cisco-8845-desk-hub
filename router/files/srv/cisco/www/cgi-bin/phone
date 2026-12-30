@@ -101,6 +101,9 @@ softkey() {
 }
 key_home() { softkey Home "$base?page=menu" 3; }
 key_back() { softkey Back "$1" 4; }
+# The side keys only answer on the line screen, so any page with a free second
+# slot offers a one-press way back out of the application.
+key_exit() { softkey Exit 'Init:Services' 2; }
 menu_title() {
     printf '<CiscoIPPhoneIconFileMenu><Title>%s</Title>\n' "$(label "$1" 31)"
     [ -z "${2:-}" ] || printf '<Prompt>%s</Prompt>\n' "$(label "$2" 31)"
@@ -148,6 +151,7 @@ text_page() {
     printf '<CiscoIPPhoneText><Title>%s</Title><Prompt>%s</Prompt><Text>%s</Text>\n' \
         "$(label "$1" 31)" "$(label "$2" 31)" "$3"
     softkey Refresh "$base?page=${4:-menu}" 1
+    key_exit
     key_home
     key_back "$5"
     printf '</CiscoIPPhoneText>\n'
@@ -248,6 +252,7 @@ if [ "$page" = message-new ]; then
     item '1003  iPhone' "$base?page=message-compose&recipient=1003$ctx" 0
     icon 0 people
     softkey Open SoftKey:Select 1
+    key_exit
     key_back "$base?page=messages$ctx"
     menu_end; exit 0
 fi
@@ -260,6 +265,7 @@ if [ "$page" = message-compose ] || [ "$page" = message-reply ]; then
     printf '<URL>%s?action=message-send&amp;recipient=%s%s</URL>\n' "$base" "$recipient" "$ctx_xml"
     printf '<InputItem><DisplayName>Message</DisplayName><QueryStringParam>text</QueryStringParam><InputFlags>A</InputFlags><DefaultValue></DefaultValue></InputItem>\n'
     softkey Send SoftKey:Submit 1
+    key_exit
     key_home
     parent="$base?page=message-new$ctx"
     if [ "$page" = message-reply ]; then
@@ -449,6 +455,7 @@ EOF
         done
         icon 0 people
         softkey Dial SoftKey:Select 1
+        key_exit
         if [ "$from" = features ]; then key_back "$base?page=features"; else key_back "$base?page=menu"; fi
         menu_end; exit 0
         ;;
@@ -516,6 +523,7 @@ EOF
         else
             softkey Refresh "$base?page=message-$id&box=$box" 1
         fi
+        key_exit
         key_home
         if [ "$box" = sent ]; then key_back "$base?page=messages-sent"; else key_back "$base?page=messages"; fi
         printf '</CiscoIPPhoneText>\n'; exit 0
@@ -539,6 +547,8 @@ EOF
         softkey Open SoftKey:Select 1
         if [ -f "$data/settings/mac_actions_enabled" ]; then
             softkey Controls "$base?page=mac-control" 2
+        else
+            key_exit
         fi
         key_home
         key_back "$base?page=menu"
@@ -565,6 +575,7 @@ EOF
         item 'Start screensaver' "$base?action=mac-screen-saver" 3
         icon 0 bell; icon 1 control; icon 2 calendar; icon 3 mac
         softkey Run SoftKey:Select 1
+        key_exit
         key_home
         key_back "$base?page=mac"
         menu_end; exit 0
@@ -584,6 +595,7 @@ EOF
         item 'How reminders work' "$base?page=reminder-help$ctx" 2
         icon 0 bell; icon 1 clock; icon 2 info
         softkey Set SoftKey:Select 1
+        key_exit
         key_home
         if [ "$from" = features ]; then key_back "$base?page=features"; else key_back "$base?page=calendar"; fi
         menu_end; exit 0
@@ -602,12 +614,13 @@ EOF
         item 'Help' "$base?page=help" 3
         icon 0 bell; icon 1 people; icon 2 status; icon 3 help
         softkey Open SoftKey:Select 1
+        key_exit
         key_back "$base?page=menu"
         menu_end; exit 0
         ;;
     help|arrival)
         header
-        text_page 'Help' 'Extension 1001' "$(printf '%b' 'The home page shows the next event, weather, Mac status and messages.\n\nThe left soft key is the page action and the right soft key goes back.\nThe left column keys open Calendar, Messages, Weather and Mac directly.' | xml_escape)" help "$base?page=features"
+        text_page 'Help' 'Extension 1001' "$(printf '%b' 'The home page shows the next event, weather, Mac status and messages.\n\nThe left soft key is the page action and the right soft key goes back.\nThe left column keys open Calendar, Messages, Weather and Mac on the line screen. Inside Desk Hub they do not answer, so use the soft keys and press Exit to go back.' | xml_escape)" help "$base?page=features"
         exit 0
         ;;
 esac

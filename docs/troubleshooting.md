@@ -7,6 +7,7 @@ Use the phone and router checks first. A registered line and a working echo test
 | Symptom | Check |
 | --- | --- |
 | The display goes dark after two minutes | Press a key to wake it. The generated profile sets `displayIdleTimeout` to `00:02`. |
+| The side keys do nothing inside Desk Hub | The application holds the whole screen, so the line and session keys stop answering until you leave it. Press **Exit** on a page that offers it, or **Home**/**Back** and then **Exit**, to return to the line screen. |
 | The line screen appears instead of Desk Hub | Open **Applications → Desk Hub**. The line screen is the default home. The four left shortcuts require `--service-keys` and a profile reload. |
 | Desk Hub reports an error or keeps loading | Open `http://ROUTER_IP:8089/cgi-bin/phone?page=menu` from a computer on the same LAN. Confirm that it returns a `CiscoIPPhoneIconFileMenu` XML document and uses the actual router address in its links. |
 | Firmware menus use an unexpected language | Check the downloaded SEP profile, the selected `--phone-locale` and the matching locale JAR in TFTP. The custom Desk Hub pages use English. |
